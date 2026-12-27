@@ -14,7 +14,7 @@ import { useScriptWallets, useWalletLabel } from "../runner/use-wallets";
 import { useUi } from "../ui-store";
 import { ConsolePanel } from "./console-panel";
 import { HistoryTab } from "./history-tab";
-import { MAINNET_LOCKED_HINT } from "./modes";
+import { MAINNET_OFF_HINT } from "./modes";
 import { MainnetTag } from "./place-tag";
 import { WalletsTab } from "./wallets-tab";
 
@@ -84,7 +84,8 @@ describe("mainnet can never pass for a test network", () => {
       balanceChain: "anvil-base-fork",
       keystore: status("development", "unlocked"),
       mainnetKeystore: status("mainnet", "locked"),
-      mainnetSendingLocked: true,
+      mainnetNoticeSeen: false,
+      mainnetLimits: "careful",
       wallets: [wallet("dev", "development", "a"), wallet("real", "mainnet", "b")],
       walletsKnown: true,
     });
@@ -105,7 +106,6 @@ describe("mainnet can never pass for a test network", () => {
       useUi.setState({ mode: "mainnet" });
     });
     expect(band()).toHaveTextContent("MAINNET · real money");
-    expect(band()).toHaveTextContent("Sending is locked in this version of Hilo.");
     expect(document.title).toBe("● MAINNET · Hilo");
     // A test mode with the mainnet vault open still has real money within reach.
     act(() => {
@@ -214,7 +214,7 @@ describe("mainnet can never pass for a test network", () => {
       .load({ ...script("real"), nodes: script("real").nodes.slice(0, 1), edges: [] });
     expect(await startRun()).toContain("needs BASE_RPC_URL in .env");
     useRunner.setState({ connection: { ...CONNECTED, mainnetEnabled: false } });
-    expect(await startRun()).toBe(MAINNET_LOCKED_HINT);
+    expect(await startRun()).toBe(MAINNET_OFF_HINT);
   });
 
   it("keeps the vaults apart in Wallets", async () => {
@@ -241,7 +241,7 @@ describe("mainnet can never pass for a test network", () => {
     expect(labels()).toEqual(["0xaa"]);
   });
 
-  it("creates the mainnet vault only with its phrase typed, and shows its own words", async () => {
+  it("creates the mainnet vault with the limits chosen, and shows its own words", async () => {
     useRunner.setState({ mainnetKeystore: status("mainnet", "none"), balanceChain: "base" });
     const create = vi
       .spyOn(mainnetVault, "create")
@@ -253,14 +253,14 @@ describe("mainnet can never pass for a test network", () => {
     await user.type(screen.getByLabelText("Password"), password);
     await user.type(screen.getByLabelText("Repeat the password"), password);
     const button = screen.getByRole("button", { name: "Create mainnet vault" });
-    expect(button).toBeDisabled();
-    await user.type(screen.getByLabelText(/to confirm$/), "create mainnet vault");
+    expect(screen.getByRole("radio", { name: "Careful" })).toBeChecked();
+    await user.click(screen.getByRole("radio", { name: "Normal" }));
     await vi.waitFor(() => {
       expect(button).toBeEnabled();
     });
     await user.click(button);
     expect(await screen.findByText("Write these 24 mainnet words on paper")).toBeVisible();
-    expect(create).toHaveBeenCalledWith(password, "create mainnet vault");
+    expect(create).toHaveBeenCalledWith(password, "normal");
     expect(development).not.toHaveBeenCalled();
   });
 

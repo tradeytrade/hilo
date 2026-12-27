@@ -45,7 +45,7 @@ describe("restore from words", () => {
     const button = screen.getByRole("button", { name: "Restore vault" });
     await enabled(button);
     await user.click(button);
-    expect(restore).toHaveBeenCalledWith(WORDS, STRONG, undefined);
+    expect(restore).toHaveBeenCalledWith(WORDS, STRONG);
     await vi.waitFor(() => {
       expect(screen.getByLabelText("Recovery words")).toHaveValue("");
     });

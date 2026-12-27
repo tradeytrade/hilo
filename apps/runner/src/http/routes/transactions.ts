@@ -18,18 +18,18 @@ import {
 } from "viem";
 import { z } from "zod";
 import { networkId, type LedgerNetwork } from "../../tx/ledger-network";
-import { isMainnet, nativeDefault, type Limit } from "../../tx/limits";
+import { isMainnet, type Limit } from "../../tx/limits";
+import { LIMIT_PRESETS } from "../../tx/mainnet-limits";
 import type { TxRow } from "../../tx/tx-store";
 import { RUNNER_MODES } from "../../runs/run-manager";
 import type { RunnerContext } from "../context";
 import { RequestError } from "../errors";
+import { publishMainnet } from "./mainnet";
 
 const Decision = z.object({
   approve: z.boolean(),
   digest: z.string().max(100).optional(),
   password: z.string().max(1_024).optional(),
-  network: z.string().max(50).optional(),
-  allow: z.string().max(50).optional(),
 });
 const Address = z.string().refine((value) => isAddress(value), "must be an address");
 const Revoke = z.object({
@@ -48,6 +48,10 @@ const LimitChange = z.object({
   perDay: Units,
   /** Mainnet only: a fifth of the limit per transaction when left out. */
   passwordAbove: Units.optional(),
+  password: z.string().min(1).max(1_024),
+});
+const PresetChange = z.object({
+  preset: z.enum(LIMIT_PRESETS),
   password: z.string().min(1).max(1_024),
 });
 const LimitRemoval = z.object({
@@ -148,8 +152,7 @@ export function transactionRoutes(app: FastifyInstance, ctx: RunnerContext): voi
   app.get("/api/v1/confirmations", () => ({ confirmations: broker.list() }));
 
   app.post<{ Params: { id: string } }>("/api/v1/confirmations/:id", async (request) => {
-    const session = ctx.auth.sessionOf(request.headers.authorization);
-    await broker.decide(request.params.id, Decision.parse(request.body), session);
+    await broker.decide(request.params.id, Decision.parse(request.body));
     return { ok: true };
   });
 
@@ -254,7 +257,8 @@ export function transactionRoutes(app: FastifyInstance, ctx: RunnerContext): voi
     const ledger = ledgerOf(chain);
     const prefix = `${networkId(ledger)}:`;
     const set = Object.entries(limits.all()).filter(([key]) => key.startsWith(prefix));
-    const native = limits.limitFor(ledger, "native") ?? nativeDefault(ledger);
+    // Undefined with "No limits" on mainnet.
+    const native = limits.limitFor(ledger, "native");
     const wallets = ctx.wallets.inVault(vaultOfNetwork(chain.network));
     const show = (token: string, limit: Limit, isDefault: boolean) => {
       const decimals = token === "native" ? chain.nativeDecimals : (limit.decimals ?? 0);
@@ -280,7 +284,9 @@ export function transactionRoutes(app: FastifyInstance, ctx: RunnerContext): voi
     };
     return {
       limits: [
-        show("native", native, !set.some(([key]) => key === `${prefix}native`)),
+        ...(native === undefined
+          ? []
+          : [show("native", native, !set.some(([key]) => key === `${prefix}native`))]),
         ...set
           .filter(([key]) => key !== `${prefix}native`)
           .map(([key, limit]) => show(key.slice(prefix.length), limit, false)),
@@ -310,6 +316,14 @@ export function transactionRoutes(app: FastifyInstance, ctx: RunnerContext): voi
       throw new RequestError(400, error instanceof Error ? error.message : "Invalid limit.");
     }
     return { ok: true };
+  });
+
+  /** Careful, Normal or No limits, for every mainnet at once. */
+  app.put("/api/v1/limits/preset", async (request) => {
+    const { preset, password } = PresetChange.parse(request.body);
+    await ctx.vaults.of("mainnet").verifyPassword(password);
+    limits.choose(preset);
+    return publishMainnet(ctx);
   });
 
   // Removing one needs the password too: the native coin falls back to its default, which may be

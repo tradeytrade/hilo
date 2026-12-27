@@ -2,7 +2,6 @@ import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { confirmationAsked, useConfirmations } from "../runner/confirm-store";
-import { useRunner } from "../runner/runner-store";
 import type { ConfirmationView } from "../runner/types";
 import { ConfirmDialog } from "./confirm-dialog";
 
@@ -41,7 +40,6 @@ describe("the confirmation dialog", () => {
   afterEach(() => {
     vi.unstubAllGlobals();
     useConfirmations.setState({ pending: [] });
-    useRunner.setState({ mainnetConfirmed: false });
   });
 
   it("shows exactly what will be signed, and approves that digest", async () => {
@@ -113,59 +111,34 @@ describe("the confirmation dialog", () => {
       ...REQUEST,
       title: "Swap 0.01 ETH for USDC",
       chain: "base",
-      typeNetwork: "base",
     };
 
-    it("says so in the title and the bar, and wants the network's name once per tab", async () => {
+    it("names the network in the red bar, and takes one click like a testnet", async () => {
       confirmationAsked(MAINNET);
-      confirmationAsked({ ...MAINNET, id: "c2" });
       render(<ConfirmDialog />);
-      const dialog = screen.getByRole("dialog", { name: "Mainnet: Swap 0.01 ETH for USDC" });
-      expect(dialog).toHaveTextContent("Base · MAINNET Real money");
-      const approve = screen.getByRole("button", { name: "Approve and send" });
-      expect(approve).toBeDisabled();
-      const user = userEvent.setup();
-      const field = screen.getByLabelText(/Type “base”/);
-      await user.type(field, "ethereum");
-      expect(approve).toBeDisabled();
-      await user.clear(field);
-      await user.type(field, "Base");
-      await user.click(approve);
+      expect(screen.getByRole("dialog", { name: "Swap 0.01 ETH for USDC" })).toHaveTextContent(
+        "Base · MAINNET",
+      );
+      expect(screen.queryByRole("textbox")).toBeNull();
+      await userEvent.setup().click(screen.getByRole("button", { name: "Approve and send" }));
       expect(calls).toEqual([
-        {
-          url: "/api/v1/confirmations/c1",
-          body: { approve: true, digest: REQUEST.digest, network: "Base" },
-        },
+        { url: "/api/v1/confirmations/c1", body: { approve: true, digest: REQUEST.digest } },
       ]);
-      await vi.waitFor(() => {
-        expect(screen.queryByText("1 of 2 waiting")).toBeNull();
-      });
-      // The second question of this tab still says mainnet, but does not ask for the name again.
-      expect(screen.getByRole("dialog", { name: /^Mainnet: / })).toBeVisible();
-      expect(screen.queryByLabelText(/Type “base”/)).toBeNull();
-      expect(screen.getByRole("button", { name: "Approve and send" })).toBeEnabled();
     });
 
-    it("asks for the mainnet password, and for a typed allow above the slippage maximum", async () => {
-      useRunner.setState({ mainnetConfirmed: true });
-      confirmationAsked({
-        ...MAINNET,
-        stepUp: "0.01 ETH is above 0.002 ETH.",
-        typeAllow: "5 % slippage: you could get that much less than quoted.",
-      });
+    it("asks for the mainnet password above its limits", async () => {
+      confirmationAsked({ ...MAINNET, stepUp: "0.01 ETH is above 0.002 ETH." });
       render(<ConfirmDialog />);
       expect(screen.queryByLabelText("Vault password")).toBeNull();
-      const user = userEvent.setup();
-      await user.type(screen.getByLabelText("Mainnet vault password"), "the mainnet one");
       const approve = screen.getByRole("button", { name: "Approve and send" });
       expect(approve).toBeDisabled();
-      await user.type(screen.getByLabelText(/Type “allow”/), "allow");
+      const user = userEvent.setup();
+      await user.type(screen.getByLabelText("Mainnet vault password"), "the mainnet one");
       await user.click(approve);
       expect(calls[0]?.body).toEqual({
         approve: true,
         digest: REQUEST.digest,
         password: "the mainnet one",
-        allow: "allow",
       });
     });
 

@@ -573,7 +573,7 @@ function checkMainnet(graph: Graph, options: ValidateOptions, add: Add): void {
   add({
     severity: "error",
     code: "mainnet-disabled",
-    message: "Mainnet is locked. Set HILO_ENABLE_MAINNET=true in .env to unlock it.",
+    message: "Mainnet is off. Turn it on in Settings.",
     ...(node === undefined ? {} : { nodeId: node.id }),
   });
 }

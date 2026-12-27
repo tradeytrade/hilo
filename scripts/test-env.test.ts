@@ -6,7 +6,7 @@ describe("integration tests' .env", () => {
     "# comment",
     "SOLANA_MAINNET_RPC_URL=https://example.invalid/?api-key=x",
     "TELEGRAM_BOT_TOKEN=secret",
-    "HILO_ENABLE_MAINNET=true",
+    "HILO_DATA_DIR=/real/folder",
   ].join("\n");
 
   it("takes only the mainnet fork's upstream, and says which names it set", () => {

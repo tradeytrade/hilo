@@ -32,8 +32,7 @@ export const MODE_INFO: Record<ExecutionMode, ModeInfo> = {
   },
 };
 
-export const MAINNET_LOCKED_HINT =
-  "Mainnet is locked. Set HILO_ENABLE_MAINNET=true in .env and restart the runner to unlock it.";
+export const MAINNET_OFF_HINT = "Mainnet is off. Turn it on in Settings.";
 
 /**
  * A network as a mode sees it: "Arbitrum fork" in Fork, "Arbitrum Sepolia" in Testnet, "Arbitrum

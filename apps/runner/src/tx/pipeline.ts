@@ -14,7 +14,7 @@ import type { Vaults } from "../keystore/vaults";
 import { digestOf, type ApprovedFields, type Authorization } from "./authorization";
 import type { ConfirmationBroker } from "./confirmations";
 import type { SpendingLimits } from "./limits";
-import { networkRefusal, onMainnet, slippageWarning, type MainnetGate } from "./mainnet-rules";
+import { networkRefusal, onMainnet, type MainnetGate } from "./mainnet-rules";
 import type { NonceManager } from "./nonce-manager";
 import type { CallRequest, Receipt, TxChain } from "./tx-chain";
 import {
@@ -72,8 +72,6 @@ export interface WriteIntent {
   readonly to: Address;
   readonly data: Hex;
   readonly value: bigint;
-  /** For a swap: how far below the quote it may end. High ones are asked about on mainnet. */
-  readonly slippagePct?: number;
   /** What leaves the wallet: counted toward the limits and the 24-hour ledger. */
   readonly spends: readonly Spend[];
   /**
@@ -401,7 +399,6 @@ export class TxPipeline {
             ],
             digest: digestOf(fields),
             stepUp,
-            typeAllow: slippageWarning(intent.chainKey, intent.slippagePct),
             signal: origin.signal,
           })
         : this.#o.broker.authorizeGranted(digestOf(fields), grantId);

@@ -44,12 +44,7 @@ export async function answerConfirmation(
   request: ConfirmationView,
   answer:
     | { readonly approve: false }
-    | ({ readonly approve: true } & {
-        readonly password?: string | undefined;
-        /** What was typed for `typeNetwork` and `typeAllow`. */
-        readonly network?: string | undefined;
-        readonly allow?: string | undefined;
-      }),
+    | { readonly approve: true; readonly password?: string | undefined },
 ): Promise<void> {
   await runnerFetch(`/api/v1/confirmations/${request.id}`, {
     method: "POST",

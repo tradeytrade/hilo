@@ -5,6 +5,8 @@ import { runnerFetch } from "../../runner/client";
 import { shortAmount } from "../../document/short-amount";
 import { passwordOf } from "../../runner/vault-names";
 import { useRunner } from "../../runner/runner-store";
+import { useUi } from "../../ui-store";
+import { PRESETS } from "./limit-presets-text";
 
 interface LimitView {
   readonly token: string;
@@ -33,6 +35,9 @@ const passwordFor = (chain: string): string => passwordOf(vaultOfChain(chain) ??
  */
 export function SpendingLimits(): ReactElement {
   const chain = useRunner((state) => state.balanceChain);
+  const preset = useRunner((state) => state.mainnetLimits);
+  const mainnet = vaultOfChain(chain) === "mainnet";
+  const unlimited = mainnet && preset === "none";
   const [limits, setLimits] = useState<readonly LimitView[]>([]);
   const [version, setVersion] = useState(0);
   const [editing, setEditing] = useState(false);
@@ -55,7 +60,7 @@ export function SpendingLimits(): ReactElement {
     return () => {
       current = false;
     };
-  }, [chain, version]);
+  }, [chain, version, preset]);
 
   return (
     <section aria-label="Spending limits" className="space-y-1.5">
@@ -105,8 +110,10 @@ export function SpendingLimits(): ReactElement {
         />
       )}
       <p className="text-xs text-muted">
-        Tokens without a limit always ask for your vault password.
-        {vaultOfChain(chain) === "mainnet"
+        {unlimited
+          ? "No limits on mainnet: one click sends any amount. A limit you add here still counts."
+          : "Tokens without a limit always ask for your vault password."}
+        {mainnet && !unlimited
           ? " Each limit counts per wallet and per network, so several wallets can spend several times as much."
           : ""}
       </p>
@@ -126,6 +133,17 @@ export function SpendingLimits(): ReactElement {
         >
           Change a limit
         </Button>
+      )}
+      {mainnet && (
+        <button
+          type="button"
+          className="block text-xs text-muted underline hover:text-ink"
+          onClick={() => {
+            useUi.setState({ settings: true });
+          }}
+        >
+          Mainnet limits: {PRESETS[preset].label}. Change in Settings
+        </button>
       )}
     </section>
   );

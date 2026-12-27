@@ -272,7 +272,6 @@ export class SolanaSwaps {
       to: route.program,
       instructions: route.instructions,
       ...(route.lookupTables === undefined ? {} : { lookupTables: route.lookupTables }),
-      slippagePct,
       spends: [
         { token: pay.address, amount: raw },
         ...(wrapped.tokens > 0n ? [{ token: WRAPPED_SOL_MINT, amount: wrapped.tokens }] : []),

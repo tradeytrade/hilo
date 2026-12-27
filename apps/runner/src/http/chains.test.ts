@@ -33,9 +33,9 @@ it("lists the networks of both families, with explorer links where there is an e
 
 it("lists mainnets only when mainnet is on, and says what each still needs", async () => {
   runner = await startTestRunner({
-    HILO_ENABLE_MAINNET: "true",
     BASE_RPC_URL: "https://base.provider.example/v2/key",
   });
+  await runner.turnOnMainnet();
   const answer = await runner.call("GET", "/api/v1/chains");
   const { chains } = answer.json<{
     chains: { key: string; network: string; needs: string | null; faucetUrl: string | null }[];
@@ -49,7 +49,7 @@ it("lists mainnets only when mainnet is on, and says what each still needs", asy
 });
 
 it("changes mainnet limits with the mainnet password only", async () => {
-  runner = await startTestRunner({ HILO_ENABLE_MAINNET: "true" });
+  runner = await startTestRunner();
   await runner.setUpVault();
   await runner.setUpMainnetVault();
   const body = { chain: "base", token: "native", perTx: "0.02", perDay: "0.1" };
@@ -63,6 +63,34 @@ it("changes mainnet limits with the mainnet password only", async () => {
     limits: object[];
   }>();
   expect(limits).toMatchObject([{ perTx: "0.02", perDay: "0.1", passwordAbove: "0.004" }]);
+});
+
+it("chooses mainnet's limits as a whole, with the mainnet password only", async () => {
+  runner = await startTestRunner();
+  await runner.setUpVault();
+  await runner.setUpMainnetVault("normal");
+  const put = (body: object, path = "") => runner?.call("PUT", `/api/v1/limits${path}`, body);
+  const get = async (chain = "base") =>
+    (await runner?.call("GET", `/api/v1/limits?chain=${chain}`))?.json<object>();
+  const normal = { perTx: "0.1", perDay: "0.5", passwordAbove: "0.1", isDefault: true };
+  expect(await get()).toMatchObject({ limits: [normal] });
+  expect(await get("solana")).toMatchObject({ limits: [{ perTx: "2.5", perDay: "12.5" }] });
+  const own = { token: "native", perTx: "1", perDay: "2" };
+  await put({ chain: "base", ...own, password: TEST_MAINNET_PASSWORD });
+  await put({ chain: "base-sepolia", ...own, password: TEST_PASSWORD });
+
+  const none = { preset: "none" };
+  expect((await put({ ...none, password: TEST_PASSWORD }, "/preset"))?.statusCode).toBe(401);
+  expect(runner.ctx.limits.preset).toBe("normal");
+  expect((await put({ ...none, password: TEST_MAINNET_PASSWORD }, "/preset"))?.statusCode).toBe(
+    200,
+  );
+  // The limit set for one coin went with it. The testnet's stays.
+  expect(await get()).toEqual({ limits: [] });
+  expect((await runner.call("GET", "/api/v1/session")).json()).toMatchObject({
+    mainnetLimits: "none",
+  });
+  expect(await get("base-sepolia")).toMatchObject({ limits: [{ perTx: "1" }] });
 });
 
 it("says which forks run: none here", async () => {

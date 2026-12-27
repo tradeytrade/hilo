@@ -173,8 +173,8 @@ describe("the pre-flight pipeline", () => {
       expect(runner.ctx.pipeline.store.list().map(evmTx)).toEqual([]);
     }
 
-    it("validate: mainnet, or a network the run may not use", async () => {
-      await refused(transfer(parseEther("0.1"), "base"), "validate", /not allowed here/);
+    it("validate: mainnet, while it is off", async () => {
+      await refused(transfer(parseEther("0.1"), "base"), "validate", /^Mainnet is off/);
     });
 
     it("validate: the kill switch", async () => {

@@ -107,16 +107,21 @@ export interface EndpointView {
   readonly jupiterKey: boolean;
 }
 
-export interface Session {
-  readonly version: string;
+/** How much mainnet sends before it asks for the vault password. */
+export type LimitPreset = "careful" | "normal" | "none";
+
+export interface MainnetView {
   readonly mainnetEnabled: boolean;
-  readonly keystore: KeystoreStatus;
+  /** Mainnet was turned on before, so its notice was shown. */
+  readonly mainnetNoticeSeen: boolean;
   /** Null while mainnet is off. */
   readonly mainnetKeystore: KeystoreStatus | null;
-  /** This tab typed a network's name for a mainnet send before, so it is not asked again. */
-  readonly mainnetConfirmed: boolean;
-  /** Mainnet transactions are locked in the code of this version (ADR-0028, decision 8). */
-  readonly mainnetSendingLocked: boolean;
+  readonly mainnetLimits: LimitPreset;
+}
+
+export interface Session extends MainnetView {
+  readonly version: string;
+  readonly keystore: KeystoreStatus;
   readonly killSwitch: KillSwitchView;
 }
 
@@ -148,6 +153,7 @@ export type HubMessage =
       readonly chain?: string;
     }
   | { readonly type: "kill-switch"; readonly state: KillSwitchView }
+  | ({ readonly type: "mainnet" } & MainnetView)
   | { readonly type: "schedules" }
   /** A wallet was created or renamed, perhaps by a run. */
   | { readonly type: "wallets" }
@@ -166,10 +172,6 @@ export interface ConfirmationView {
   readonly stepUp: string | undefined;
   /** The network it is for, by key. Undefined for a plain question. */
   readonly chain?: string | undefined;
-  /** Mainnet: the word to type before the first send of this tab, e.g. "base". */
-  readonly typeNetwork?: string | undefined;
-  /** Mainnet: why "allow" must be typed too. */
-  readonly typeAllow?: string | undefined;
   readonly createdAt: number;
 }
 

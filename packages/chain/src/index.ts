@@ -1,4 +1,5 @@
-export { MAINNET_ENV_FLAG, MAINNET_OFF, isMainnetEnabled } from "./mainnet-gate";
+export { MAINNET_OFF } from "./mainnet-gate";
+export type { MainnetIsOn } from "./mainnet-gate";
 export { DEFAULT_FORK_CHAIN_ID, assertSafeForkChainId, productionChainName } from "./fork-chain-id";
 export { ChainClients } from "./chain-clients";
 export { MainnetReader, mainnetSource } from "./mainnet-reader";

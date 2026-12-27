@@ -20,7 +20,7 @@ import {
   type PublicClient,
 } from "viem";
 import { ChainError, RevertedError, revertReason, isRateLimited } from "./errors";
-import { MAINNET_OFF, isMainnetEnabled } from "./mainnet-gate";
+import { MAINNET_OFF, mainnetIsOff, type MainnetIsOn } from "./mainnet-gate";
 import {
   needsProvider,
   rpcConfig,
@@ -64,7 +64,11 @@ export class ChainClients {
   /** Clients of protected RPCs, once they proved their chain. */
   readonly #senders = new Map<string, Promise<PublicClient>>();
 
-  constructor(env: Readonly<Record<string, string | undefined>>) {
+  /** `mainnetIsOn` is asked on every use, so turning mainnet off closes open connections too. */
+  constructor(
+    env: Readonly<Record<string, string | undefined>>,
+    private readonly mainnetIsOn: MainnetIsOn = mainnetIsOff,
+  ) {
     this.#env = env;
   }
 
@@ -73,7 +77,7 @@ export class ChainClients {
     if (config === undefined) {
       throw new ChainError(`${findChain(key)?.name ?? key} is not an EVM network Hilo can use.`);
     }
-    if (config.network === "mainnet" && !isMainnetEnabled(this.#env)) {
+    if (config.network === "mainnet" && !this.mainnetIsOn()) {
       throw new ChainError(MAINNET_OFF);
     }
     return config;
@@ -89,9 +93,9 @@ export class ChainClients {
   }
 
   async client(key: string): Promise<PublicClient> {
+    const config = this.config(key);
     let connection = this.#connections.get(key);
     if (connection === undefined) {
-      const config = this.config(key);
       const set = this.#env[config.envVar]?.trim();
       // An empty value (`SEPOLIA_RPC_URL=` in .env) means the default too.
       const url = set === undefined || set === "" ? config.defaultUrl : set;

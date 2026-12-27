@@ -10,11 +10,10 @@ import { LEGACY_TOKEN_FILE, SESSIONS_FILE, Sessions } from "./sessions";
 import { listen, RUNNER_VERSION } from "./server";
 
 describe("runner config", () => {
-  it("defaults to 127.0.0.1:4317 with mainnet off and the editor dev origins", () => {
+  it("defaults to 127.0.0.1:4317 and the editor dev origins", () => {
     expect(loadConfig({ HILO_DATA_DIR: "/x" })).toEqual({
       host: "127.0.0.1",
       port: 4317,
-      mainnetEnabled: false,
       dataDir: "/x",
       autoLockMinutes: 15,
       editorOrigins: ["http://127.0.0.1:5173", "http://localhost:5173"],
@@ -41,11 +40,6 @@ describe("runner config", () => {
   it("rejects invalid numbers with a readable message", () => {
     expect(() => loadConfig({ HILO_RUNNER_PORT: "70000" })).toThrow(/HILO_RUNNER_PORT/);
     expect(() => loadConfig({ HILO_AUTO_LOCK_MINUTES: "0" })).toThrow(/HILO_AUTO_LOCK_MINUTES/);
-  });
-
-  it("reads the mainnet gate strictly", () => {
-    expect(loadConfig({ HILO_ENABLE_MAINNET: "1" }).mainnetEnabled).toBe(false);
-    expect(loadConfig({ HILO_ENABLE_MAINNET: "true" }).mainnetEnabled).toBe(true);
   });
 });
 

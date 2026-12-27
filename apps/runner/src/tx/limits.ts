@@ -1,11 +1,13 @@
-import { findChain, networkOfChain, type NetworkKey } from "@hilo/graph";
+import { findChain, networkOfChain } from "@hilo/graph";
 import { z } from "zod";
 import type { HiloDatabase } from "../db/database";
 import { getSetting, setSetting } from "../db/settings";
 import { ledgerText, networkId, type LedgerNetwork } from "./ledger-network";
+import { isLimitPreset, presetLimits, type LimitPreset } from "./mainnet-limits";
 import type { Spend, TxStore } from "./tx-store";
 
 const KEY = "spending-limits";
+const PRESET_KEY = "mainnet-limits";
 const DAY_MS = 24 * 60 * 60 * 1000;
 const ONE_ETH = 10n ** 18n;
 const ONE_SOL = 10n ** 9n;
@@ -52,20 +54,6 @@ export const NATIVE_DEFAULT: Limit = { perTx: ONE_ETH, perDay: 5n * ONE_ETH };
 /** The same rule in SOL (9 decimals, where ETH has 18). */
 export const SOL_NATIVE_DEFAULT: Limit = { perTx: ONE_SOL, perDay: 5n * ONE_SOL };
 
-/**
- * Mainnet's defaults, in thousandths of the coin: password above, per transaction, per 24 hours.
- * About $3, $15 and $70 at the prices of 2026-12-22. They are amounts of the coin on purpose, so no
- * price, wrong or manipulated, can ever raise a limit (ADR-0028 §B4).
- */
-const MAINNET_DEFAULTS: Readonly<Record<NetworkKey, readonly [bigint, bigint, bigint]>> = {
-  ethereum: [2n, 10n, 50n],
-  base: [2n, 10n, 50n],
-  arbitrum: [2n, 10n, 50n],
-  optimism: [2n, 10n, 50n],
-  polygon: [50_000n, 250_000n, 1_250_000n],
-  bnb: [6n, 30n, 150n],
-  solana: [50n, 250n, 1_250n],
-};
 /** A mainnet limit without a threshold of its own asks for the password above a fifth of it. */
 const THRESHOLD_SHARE = 5n;
 
@@ -73,11 +61,15 @@ export function isMainnet(network: LedgerNetwork): boolean {
   return findChain(network)?.network === "mainnet";
 }
 
-export function nativeDefault(network: LedgerNetwork): Limit {
+/** A coin's limit before anyone sets one. On mainnet the preset decides, and "none" has none. */
+function nativeDefault(network: LedgerNetwork, preset: LimitPreset): Limit | undefined {
   const of = networkOfChain(network);
   if (of !== undefined && isMainnet(network)) {
+    if (preset === "none") {
+      return undefined;
+    }
     const thousandth = (typeof network === "number" ? ONE_ETH : ONE_SOL) / 1_000n;
-    const [passwordAbove, perTx, perDay] = MAINNET_DEFAULTS[of.key];
+    const [passwordAbove, perTx, perDay] = presetLimits(preset, of.key);
     return {
       passwordAbove: passwordAbove * thousandth,
       perTx: perTx * thousandth,
@@ -110,7 +102,8 @@ export interface LimitOptions {
 /**
  * Spending limits per wallet and token: per transaction and per rolling 24 hours (ADR-0019).
  * Within them a confirmation is enough; above them, for a token without a limit, or on mainnet above
- * a small amount, the vault password is needed too. Limits can only be changed with the password (see the route).
+ * the preset's smaller amount, the vault password is needed too. With the "none" preset only limits
+ * the user set themselves count. All of it changes only with the password (see the routes).
  */
 export class SpendingLimits {
   constructor(
@@ -141,8 +134,38 @@ export class SpendingLimits {
   limitFor(network: LedgerNetwork, token: string): Limit | undefined {
     return (
       this.all()[limitKey(network, token)] ??
-      (token === "native" ? nativeDefault(network) : undefined)
+      (token === "native" ? nativeDefault(network, this.preset) : undefined)
     );
+  }
+
+  /** Mainnet's limits as a whole. "careful" until one is chosen. */
+  get preset(): LimitPreset {
+    const kept = getSetting(this.db, PRESET_KEY);
+    return isLimitPreset(kept) ? kept : "careful";
+  }
+
+  /**
+   * Chooses mainnet's limits. Limits set for single coins and tokens on mainnet go, so what was
+   * chosen is what applies; new ones can be set on top. The caller checked the vault's password.
+   */
+  choose(preset: LimitPreset): void {
+    const kept = Object.entries(this.all()).filter(([key]) => {
+      const [id = ""] = key.split(":");
+      return !isMainnet(/^\d+$/.test(id) ? Number(id) : (id as LedgerNetwork));
+    });
+    this.db.transaction(() => {
+      setSetting(this.db, PRESET_KEY, preset);
+      setSetting(
+        this.db,
+        KEY,
+        JSON.stringify(Object.fromEntries(kept.map(([key, value]) => [key, stored(value)]))),
+      );
+    });
+  }
+
+  /** No limits: a token without one of its own is not a reason to ask for the password. */
+  #unlimited(network: LedgerNetwork): boolean {
+    return isMainnet(network) && this.preset === "none";
   }
 
   set(network: LedgerNetwork, token: string, limit: Limit): void {
@@ -212,6 +235,9 @@ export class SpendingLimits {
         continue;
       }
       const limit = this.limitFor(network, spend.token);
+      if (limit === undefined && this.#unlimited(network)) {
+        continue;
+      }
       if (limit === undefined) {
         return { stepUp: `${describe(spend)}: this token has no spending limit set.` };
       }

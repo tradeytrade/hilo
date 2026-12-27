@@ -40,7 +40,7 @@ import type { Grants } from "../schedules/grants";
 import type { Authorization } from "./authorization";
 import type { ConfirmationBroker } from "./confirmations";
 import { KeyedQueue } from "./keyed-queue";
-import { networkRefusal, slippageWarning, type MainnetGate } from "./mainnet-rules";
+import { networkRefusal, type MainnetGate } from "./mainnet-rules";
 import type { SpendingLimits } from "./limits";
 import {
   PreflightError,
@@ -92,8 +92,6 @@ export interface SolanaWriteIntent {
   readonly lookupTables?: AddressesByLookupTableAddress;
   /** An account this transaction creates, whose key the keystore holds (see `sendCreating`). */
   readonly newAccount?: SolanaAddress;
-  /** For a swap: how far below the quote it may end. High ones are asked about on mainnet. */
-  readonly slippagePct?: number;
   /** What leaves the wallet, by mint or `native`. The simulation must not show more. */
   readonly spends: readonly Spend[];
   /** The most SOL it may deposit to open accounts, in lamports. Counted as a SOL spend. */
@@ -386,7 +384,6 @@ export class SolanaPipeline {
             ],
             digest: prepared.digest,
             stepUp,
-            typeAllow: slippageWarning(intent.chainKey, intent.slippagePct),
             signal: origin.signal,
           })
         : await this.#granted(prepared, grantId, stepUp);
@@ -472,9 +469,6 @@ export class SolanaPipeline {
         ],
         digests: ready.map(({ prepared }) => prepared.digest),
         stepUp: stepUps.find((each) => each !== undefined),
-        typeAllow: ready
-          .map(({ prepared: { intent } }) => slippageWarning(chainKey, intent.slippagePct))
-          .find((each) => each !== undefined),
         signal,
       });
       if (approved === undefined) {

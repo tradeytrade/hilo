@@ -1,15 +1,16 @@
 import type { FastifyInstance } from "fastify";
+import { MAINNET_OFF } from "@hilo/chain";
 import { z } from "zod";
-import type { Keystore } from "../../keystore/keystore";
+import type { Keystore, KeystoreStatus } from "../../keystore/keystore";
+import { LIMIT_PRESETS, type LimitPreset } from "../../tx/mainnet-limits";
 import type { RunnerContext } from "../context";
+import { publishMainnet } from "./mainnet";
 import { RequestError } from "../errors";
 
 const Password = z.object({ password: z.string().min(1).max(1_024) });
-/** The typed phrase that creates the mainnet vault. Ignored for the development one. */
-const Confirm = z.string().max(100).optional();
-const Create = Password.extend({ confirm: Confirm });
+/** The mainnet vault's limits, chosen with it. Ignored for the development one. */
+const Create = Password.extend({ limits: z.enum(LIMIT_PRESETS).default("careful") });
 const Restore = z.object({
-  confirm: Confirm,
   words: z.array(z.string().max(16)).length(24),
   password: z.string().min(1).max(1_024),
 });
@@ -21,19 +22,27 @@ const Answers = z.object({
   answers: z.record(z.string().regex(/^\d{1,2}$/), z.string().max(16)),
 });
 
-/** What the person types to set up the mainnet vault (ADR-0028). The editor shows the same words. */
-export const MAINNET_PHRASE = "create mainnet vault";
-
 /** Vault lifecycle. Bodies and responses of these routes are never logged. */
 export function keystoreRoutes(app: FastifyInstance, ctx: RunnerContext): void {
-  const { keystore, vaults, vaultReset } = ctx;
+  const { keystore, vaults, vaultReset, limits } = ctx;
   const quiet = { logLevel: "warn" } as const;
 
-  vaultRoutes(app, ctx, keystore, "/api/v1/keystore");
-  // Without HILO_ENABLE_MAINNET=true these routes do not exist (404).
-  if (vaults.mainnet !== undefined) {
-    vaultRoutes(app, ctx, vaults.mainnet, "/api/v1/keystore/mainnet");
-  }
+  vaultRoutes(app, ctx, "/api/v1/keystore", () => keystore);
+  vaultRoutes(
+    app,
+    ctx,
+    "/api/v1/keystore/mainnet",
+    () => {
+      if (vaults.mainnet === undefined) {
+        throw new RequestError(404, MAINNET_OFF);
+      }
+      return vaults.mainnet;
+    },
+    (preset) => {
+      limits.choose(preset);
+      publishMainnet(ctx);
+    },
+  );
 
   /** Locks both vaults: a lock by hand means "nothing signs now". */
   app.post("/api/v1/keystore/lock", () => {
@@ -57,64 +66,60 @@ export function keystoreRoutes(app: FastifyInstance, ctx: RunnerContext): void {
   });
 }
 
-/** The same lifecycle for each vault, under its own path. */
+/** The same lifecycle for each vault, under its own path. `vault` throws while there is none. */
 function vaultRoutes(
   app: FastifyInstance,
   { hub }: RunnerContext,
-  keystore: Keystore,
   base: string,
+  vault: () => Keystore,
+  onCreated: (limits: LimitPreset) => void = () => undefined,
 ): void {
-  const publish = (): void => {
-    hub.broadcast({ type: "keystore", status: keystore.status() });
+  const publish = (keystore: Keystore): KeystoreStatus => {
+    const status = keystore.status();
+    hub.broadcast({ type: "keystore", status });
+    return status;
   };
   const quiet = { logLevel: "warn" } as const;
-  /** Real money: the vault is only made by someone who typed what they are doing. */
-  const confirmed = (typed: string | undefined): void => {
-    if (keystore.kind === "mainnet" && typed?.trim().toLowerCase() !== MAINNET_PHRASE) {
-      throw new RequestError(400, `Type "${MAINNET_PHRASE}" to confirm.`);
-    }
-  };
 
-  app.get(base, () => keystore.status());
+  app.get(base, () => vault().status());
 
   app.post(`${base}/create`, quiet, async (request) => {
-    const { password, confirm } = Create.parse(request.body);
-    confirmed(confirm);
+    const keystore = vault();
+    const { password, limits } = Create.parse(request.body);
     const words = await keystore.create(password);
-    publish();
-    return { words, status: keystore.status() };
+    onCreated(limits);
+    return { words, status: publish(keystore) };
   });
 
   app.post(`${base}/restore`, quiet, async (request) => {
-    const { words, password, confirm } = Restore.parse(request.body);
-    confirmed(confirm);
+    const keystore = vault();
+    const { words, password } = Restore.parse(request.body);
     await keystore.restore(words, password);
-    publish();
-    return keystore.status();
+    return publish(keystore);
   });
 
   app.post(`${base}/unlock`, quiet, async (request) => {
+    const keystore = vault();
     const { password } = Password.parse(request.body);
     await keystore.unlock(password);
-    publish();
-    return keystore.status();
+    return publish(keystore);
   });
 
   app.post(`${base}/reveal`, quiet, async (request) => {
+    const keystore = vault();
     const { password } = Password.parse(request.body);
     const words = await keystore.revealBackup(password);
-    publish();
-    return { words, status: keystore.status() };
+    return { words, status: publish(keystore) };
   });
 
   app.post(`${base}/verify`, quiet, (request) => {
+    const keystore = vault();
     const { answers } = Answers.parse(request.body);
     keystore.verifyBackup(
       Object.fromEntries(
         Object.entries(answers).map(([position, word]) => [Number(position), word]),
       ),
     );
-    publish();
-    return keystore.status();
+    return publish(keystore);
   });
 }

@@ -39,7 +39,7 @@ async function main(): Promise<void> {
   const address = await listen(app, config);
   context.scheduler.start();
   app.log.info(
-    { address, mainnetEnabled: config.mainnetEnabled },
+    { address, mainnetEnabled: context.mainnet.isOn() },
     "Hilo runner listening (loopback only)",
   );
   const [editor] = config.editorOrigins;

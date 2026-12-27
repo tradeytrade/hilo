@@ -85,7 +85,7 @@ const MAINNETS = {
 } as const;
 
 /**
- * Networks the runner may talk to: local forks, testnets and, only with HILO_ENABLE_MAINNET=true
+ * Networks the runner may talk to: local forks, testnets and, only while mainnet is on
  * (see `ChainClients.config`), mainnets. A fork's source is only read, by anvil. Sources of the
  * public URLs, explorers and faucets: each network's docs, listed in ADR-0024; mainnet explorers as
  * in viem's chain definitions, checked on 2026-12-22.

@@ -13,7 +13,7 @@ import { join } from "node:path";
 /** The E2E runner's port; `pnpm dev` uses 4317. */
 export const RUNNER_PORT = 4327;
 export const RUNNER = `http://127.0.0.1:${String(RUNNER_PORT)}`;
-/** A second runner, with mainnet on. Its RPC settings lead nowhere: it can reach no real chain. */
+/** A second runner, whose test turns mainnet on. Its RPC settings lead nowhere: it can reach no real chain. */
 export const MAINNET_RUNNER_PORT = 4328;
 /** The password of the throwaway vault `vault.spec.ts` creates in the E2E data folder. */
 export const VAULT_PASSWORD = "e2e vault password 2026";

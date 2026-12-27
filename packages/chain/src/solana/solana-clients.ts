@@ -28,7 +28,7 @@ import {
 } from "@solana-program/token-2022";
 import { SYSTEM_PROGRAM_ADDRESS } from "@solana-program/system";
 import { ChainError } from "../errors";
-import { MAINNET_OFF, isMainnetEnabled } from "../mainnet-gate";
+import { MAINNET_OFF, mainnetIsOff, type MainnetIsOn } from "../mainnet-gate";
 import { isPublicRpc, needsProvider } from "../rpc-config";
 import {
   KNOWN_PROGRAMS,
@@ -170,7 +170,11 @@ export class SolanaClients {
   /** Mints described for display, for MINT_TTL_MS. */
   readonly #mints = new Map<string, { readonly at: number; readonly info: Promise<MintInfo> }>();
 
-  constructor(env: Readonly<Record<string, string | undefined>>) {
+  /** `mainnetIsOn` is asked on every use, so turning mainnet off closes open connections too. */
+  constructor(
+    env: Readonly<Record<string, string | undefined>>,
+    private readonly mainnetIsOn: MainnetIsOn = mainnetIsOff,
+  ) {
     this.#env = env;
   }
 
@@ -179,7 +183,7 @@ export class SolanaClients {
     if (config === undefined) {
       throw new ChainError(`Network "${key}" is not a Solana network Hilo can use.`);
     }
-    if (config.network === "mainnet" && !isMainnetEnabled(this.#env)) {
+    if (config.network === "mainnet" && !this.mainnetIsOn()) {
       throw new ChainError(MAINNET_OFF);
     }
     return config;
@@ -233,9 +237,9 @@ export class SolanaClients {
   }
 
   async #connect(key: string): Promise<Connection> {
+    const config = this.config(key);
     let connection = this.#connections.get(key);
     if (connection === undefined) {
-      const config = this.config(key);
       const url = this.#url(config);
       const kind = endpointKind(url);
       const forkOfPublic =

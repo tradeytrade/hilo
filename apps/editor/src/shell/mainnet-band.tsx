@@ -10,7 +10,6 @@ const TITLE = "Hilo";
  */
 export function MainnetBand({ reason }: { readonly reason: string }): ReactElement {
   const open = useRunner((state) => state.mainnetKeystore?.state === "unlocked");
-  const sendingLocked = useRunner((state) => state.mainnetSendingLocked);
   useEffect(() => {
     document.title = `● MAINNET · ${TITLE}`;
     return () => {
@@ -25,9 +24,7 @@ export function MainnetBand({ reason }: { readonly reason: string }): ReactEleme
     >
       <TriangleAlert className="size-3.5 shrink-0" aria-hidden="true" />
       <strong className="shrink-0 tracking-wide">MAINNET · real money</strong>
-      <span className="min-w-0 truncate">
-        {reason}.{sendingLocked ? " Sending is locked in this version of Hilo." : ""}
-      </span>
+      <span className="min-w-0 truncate">{reason}.</span>
       <span className="flex-1" />
       {open && (
         <button

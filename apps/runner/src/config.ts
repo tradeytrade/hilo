@@ -1,4 +1,3 @@
-import { isMainnetEnabled } from "@hilo/chain";
 import { z } from "zod";
 import { defaultDataDir } from "./data-dir";
 
@@ -43,7 +42,6 @@ const EnvSchema = z.object({
 export interface RunnerConfig {
   readonly host: LoopbackHost;
   readonly port: number;
-  readonly mainnetEnabled: boolean;
   readonly dataDir: string;
   readonly autoLockMinutes: number;
   /** Browser origins allowed to call the runner, besides the runner's own. */
@@ -64,7 +62,6 @@ export function loadConfig(env: NodeJS.ProcessEnv): RunnerConfig {
   return {
     host: data.HILO_RUNNER_HOST,
     port: data.HILO_RUNNER_PORT,
-    mainnetEnabled: isMainnetEnabled(env),
     dataDir: data.HILO_DATA_DIR ?? defaultDataDir(env),
     autoLockMinutes: data.HILO_AUTO_LOCK_MINUTES,
     editorOrigins: data.HILO_EDITOR_ORIGINS.map((origin) => origin.trim()),

@@ -90,6 +90,9 @@ function sent(wallet: ScriptWallet): NewTx {
   };
 }
 
+/** Limits belong to networks, not to wallets: a reset keeps them. */
+const LIMITS = '{"31337:native":{"perTx":"1","perDay":"2"}}';
+
 describe("resetting the development vault", () => {
   let runner: TestRunner;
   let reads: FakeReads;
@@ -105,7 +108,7 @@ describe("resetting the development vault", () => {
 
   beforeEach(async () => {
     reads = new FakeReads();
-    runner = await startTestRunner({ HILO_ENABLE_MAINNET: "true" }, { reads });
+    runner = await startTestRunner({}, { reads });
     await runner.setUpVault();
     store = new TxStore(runner.ctx.db);
     const wallet = async (label: string, family = "evm") =>
@@ -149,7 +152,7 @@ describe("resetting the development vault", () => {
     setSetting(runner.ctx.db, "run-wallet:run_1:make", main.id);
     setSetting(runner.ctx.db, "run-notified:run_1:tell", "sent");
     setSetting(runner.ctx.db, `dbc-config:solana-fork:${main.address}:85`, "Config111");
-    setSetting(runner.ctx.db, "spending-limits", '{"kept":true}');
+    setSetting(runner.ctx.db, "spending-limits", LIMITS);
     told = [];
     runner.ctx.hub.add({
       send: (data) => {
@@ -234,7 +237,7 @@ describe("resetting the development vault", () => {
       expect(getSetting(runner.ctx.db, key)).toBeUndefined();
     }
     expect(getSetting(runner.ctx.db, "backupVerified")).toBe("false");
-    expect(getSetting(runner.ctx.db, "spending-limits")).toBe('{"kept":true}');
+    expect(getSetting(runner.ctx.db, "spending-limits")).toBe(LIMITS);
     expect(runner.ctx.scripts.list().map(({ id }) => id)).toEqual(["scr_sweep"]);
     expect(await preview()).toMatchObject({
       vault: false,

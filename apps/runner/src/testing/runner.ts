@@ -4,8 +4,8 @@ import { join } from "node:path";
 import type { FastifyInstance, InjectOptions, LightMyRequestResponse } from "fastify";
 import { loadConfig } from "../config";
 import { createContext, type CreatedContext } from "../create-context";
-import { MAINNET_PHRASE } from "../http/routes/keystore";
 import { buildServer } from "../http/server";
+import type { LimitPreset } from "../tx/mainnet-limits";
 
 export const TEST_PASSWORD = "a long enough password";
 export const TEST_MAINNET_PASSWORD = "another very long passphrase";
@@ -24,8 +24,10 @@ export interface TestRunner {
   ) => Promise<LightMyRequestResponse>;
   /** Creates the vault and passes the backup check. Returns the words. */
   setUpVault: () => Promise<string[]>;
-  /** The same for the mainnet vault. Needs `HILO_ENABLE_MAINNET: "true"`. */
-  setUpMainnetVault: () => Promise<string[]>;
+  /** Turns mainnet on, as Settings does. */
+  turnOnMainnet: () => Promise<void>;
+  /** Turns mainnet on and sets up its vault the same way. */
+  setUpMainnetVault: (limits?: LimitPreset) => Promise<string[]>;
   /** Stops the runner. `keep` leaves the data folder, to start another runner on it. */
   close: (options?: { keep?: boolean }) => Promise<void>;
 }
@@ -76,18 +78,21 @@ export async function startTestRunner(
     await call("POST", `${base}/verify`, { answers });
     return created.words;
   };
+  const turnOnMainnet = async (): Promise<void> => {
+    await call("PUT", "/api/v1/mainnet", { enabled: true });
+  };
   return {
     app,
     ctx,
     dir,
     session,
     call,
+    turnOnMainnet,
     setUpVault: () => setUp("/api/v1/keystore", { password: TEST_PASSWORD }),
-    setUpMainnetVault: () =>
-      setUp("/api/v1/keystore/mainnet", {
-        password: TEST_MAINNET_PASSWORD,
-        confirm: MAINNET_PHRASE,
-      }),
+    setUpMainnetVault: async (limits = "careful") => {
+      await turnOnMainnet();
+      return setUp("/api/v1/keystore/mainnet", { password: TEST_MAINNET_PASSWORD, limits });
+    },
     close: async (options) => {
       await app.close();
       ctx.close();

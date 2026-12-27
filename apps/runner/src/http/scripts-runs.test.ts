@@ -61,17 +61,19 @@ describe("scripts and runs", () => {
   });
 
   it("runs on mainnet only when it is on and has a provider RPC", async () => {
-    const start = async (env: Record<string, string>, mode = "mainnet", chain = "base") => {
+    const start = async (env?: Record<string, string>, mode = "mainnet", chain = "base") => {
       await runner.close();
-      runner = await startTestRunner(env);
+      runner = await startTestRunner(env ?? {});
+      if (env !== undefined) {
+        await runner.turnOnMainnet();
+      }
       return runner.call("POST", "/api/v1/runs", { graph: logScript(chain), triggerId: "s", mode });
     };
     const error = (response: Awaited<ReturnType<typeof start>>) =>
       response.json<{ error: string }>().error;
-    expect(error(await start({}))).toMatch(/^Mainnet is off/);
-    const on = { HILO_ENABLE_MAINNET: "true" };
-    expect(error(await start(on))).toMatch(/needs BASE_RPC_URL in .env/);
-    const ready = { ...on, BASE_RPC_URL: "https://base.provider.example/v2/key" };
+    expect(error(await start())).toMatch(/^Mainnet is off/);
+    expect(error(await start({}))).toMatch(/needs BASE_RPC_URL in .env/);
+    const ready = { BASE_RPC_URL: "https://base.provider.example/v2/key" };
     expect(error(await start(ready, "testnet"))).toMatch(/A testnet run needs a testnet network/);
     expect(error(await start(ready, "mainnet", "base-sepolia"))).toMatch(/needs a mainnet network/);
     // Reading and logging work; nothing here signs.

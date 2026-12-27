@@ -378,7 +378,6 @@ export class OnchainActions {
         to: call.to,
         data: call.data,
         value: call.value,
-        slippagePct: request.slippagePct,
         spends: [{ token: tokenIn, amount: amountIn }],
         title: `Swap ${formatAmount(spend)} for ${receiveToken.symbol}`,
         lines: [
