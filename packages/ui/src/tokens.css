@@ -1,0 +1,90 @@
+/*
+ * Hilo design tokens (Tailwind v4 theme). Source of truth for colors, type, radii and shadows.
+ * Derived from the first design mockup. Header fills and the primary button are darkened so that every
+ * text pair reaches WCAG AA (>= 4.5:1). `src/tokens.test.ts` enforces this.
+ * `static` emits every variable even when no utility uses it (inline styles, React Flow).
+ */
+@theme static {
+  /* Typography */
+  --font-sans: "IBM Plex Sans", system-ui, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, monospace;
+
+  /* Surfaces (graphite) */
+  --color-bg: #16171a;
+  --color-chrome: #121315; /* top bar, console */
+  --color-panel: #1f2024;
+  --color-panel-2: #26272c;
+  --color-canvas: #1b1c1f;
+  --color-node: #2b2c31;
+  --color-field: #1d1e22;
+  --color-grid-fine: #ffffff0c;
+  --color-grid-coarse: #ffffff14;
+  --color-line: #34353b;
+  --color-line-strong: #4a4b52;
+
+  /* Text */
+  --color-ink: #e6e7ea;
+  --color-ink-soft: #cfd1d6;
+  --color-muted: #9a9ca3;
+  --color-faint: #8b8d95; /* timestamps; the mockup's #6b6d75 was 3.6:1 */
+  --color-on-fill: #ffffff;
+
+  /* Brand */
+  --color-brand: #ff3d7f;
+
+  /* Status */
+  --color-ok: #2fbf6b;
+  --color-info: #7cb3ff;
+  --color-warn: #f5b83d;
+  --color-danger: #ff6b6b;
+  --color-go: #1f7a45; /* Run button fill; the mockup's #2f9e5b was 3.4:1 with white */
+  --color-go-hover: #1a6b3c;
+
+  /* Node categories: accent (stripes, palette markers) and header fill (white text) */
+  --color-cat-triggers: #8b5cf6;
+  --color-cat-triggers-fill: #7c3aed;
+  --color-cat-flow: #d4a10a;
+  --color-cat-flow-fill: #876500;
+  --color-cat-wallets: #f97316;
+  --color-cat-wallets-fill: #b8430b;
+  --color-cat-actions: #3b82f6;
+  --color-cat-actions-fill: #2563eb;
+  --color-cat-tokens: #d946ef;
+  --color-cat-tokens-fill: #a21caf;
+  --color-cat-safety: #ef4444;
+  --color-cat-safety-fill: #c42525;
+  --color-cat-lists: #14a3a3;
+  --color-cat-lists-fill: #0f7777;
+  --color-cat-data: #22a559;
+  --color-cat-data-fill: #167c43;
+  --color-cat-output: #64748b;
+  --color-cat-output-fill: #526072;
+
+  /* Pin and wire types */
+  --color-pin-exec: #f2f2f2;
+  --color-pin-wallet: #f97316;
+  --color-pin-amount: #a3e635;
+  --color-pin-number: #22c55e;
+  --color-pin-address: #38bdf8;
+  --color-pin-chain: #14b8a6;
+  --color-pin-token: #818cf8;
+  --color-pin-boolean: #f43f5e;
+  --color-pin-string: #94a3b8;
+  --color-pin-txhash: #f0abfc;
+
+  /* Execution modes */
+  --color-mode-simulation: #7cb3ff;
+  --color-mode-fork: #b69cff;
+  --color-mode-testnet: #f5b83d;
+  --color-mode-mainnet: #ff5a5f;
+
+  /* Mainnet: the band and the dialog bar, white on red. Nothing else uses this fill. */
+  --color-mainnet: #d0021b;
+
+  /* Shape and depth. Spacing uses Tailwind's default 4 px step (p-1 = 4px, p-2 = 8px). */
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 10px;
+  --shadow-node: 0 6px 16px #00000070;
+  --shadow-window: 0 30px 80px -30px #000000;
+}

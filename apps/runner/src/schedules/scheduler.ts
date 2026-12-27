@@ -1,0 +1,897 @@
+import { JUPITER_PROGRAM_ADDRESS, type ChainClients, type SolanaClients } from "@hilo/chain";
+import type { KillSwitch, RunResult } from "@hilo/engine";
+import {
+  addressFamily,
+  AnyAddressSchema,
+  decodeValue,
+  DEFAULT_NETWORK,
+  findChain,
+  nativeToken,
+  NETWORK_KEYS,
+  networkOfChain,
+  SolanaAddressSchema,
+  TokenRefSchema,
+  type EvmChainInfo,
+  type Graph,
+  type NetworkKey,
+  type SolanaAddress,
+  type SolanaChainInfo,
+  type TokenRef,
+  vaultOfNetwork,
+} from "@hilo/graph";
+import { CronSchedule, nodeRegistry } from "@hilo/nodes";
+import { randomUUID } from "node:crypto";
+import { getAddress, isAddress, parseUnits, type Address } from "viem";
+import { z } from "zod";
+import type { HiloDatabase } from "../db/database";
+import type { ScriptStore } from "../db/script-store";
+import { getSetting, setSetting } from "../db/settings";
+import { RequestError } from "../http/errors";
+import type { Notifier } from "../notify/telegram";
+import type { RunManager, RunnerMode } from "../runs/run-manager";
+import { evmWallets, solanaWallets, type WalletService } from "../wallets/wallet-service";
+import { evmToken } from "../runs/evm-values";
+import { behaviorHash } from "./graph-hash";
+import {
+  DEFAULT_GRANT_HOURS,
+  GrantError,
+  type GrantBudget,
+  type Grants,
+  type GrantScope,
+  type GrantView,
+} from "./grants";
+
+const KEY = "schedules";
+/** How far back missed runs are counted after the runner was off. */
+const LOOK_BACK_MS = 8 * 24 * 3_600_000;
+const RECENT_MISSES = 10;
+/** An On Balance Change schedule runs at most this often per hour; more changes count as missed. */
+export const MAX_BALANCE_RUNS_PER_HOUR = 6;
+/** Failed runs in a row after which a schedule pauses (one message, not one per run). */
+export const MAX_FAILURES_IN_A_ROW = 3;
+const HOUR_MS = 3_600_000;
+export const TICK_MS = 10_000;
+
+/** What the user chose when scheduling: kept, so a schedule can be granted again in one step. */
+export const GrantRequest = z.object({
+  walletId: z.string().min(1),
+  budgets: z
+    .array(
+      z.object({
+        token: z.union([z.literal("native"), AnyAddressSchema]),
+        perTx: z.string().regex(/^\d+(\.\d+)?$/),
+        total: z.string().regex(/^\d+(\.\d+)?$/),
+      }),
+    )
+    .min(1)
+    .max(10),
+  recipients: z.array(AnyAddressSchema).max(50),
+  ownWallets: z.boolean(),
+  swaps: z.boolean(),
+  hours: z.number().positive().max(168).default(DEFAULT_GRANT_HOURS),
+});
+export type GrantRequest = z.infer<typeof GrantRequest>;
+
+const Watch = z.object({
+  address: z.string(),
+  token: TokenRefSchema,
+  pollSeconds: z.number(),
+  /** The balance the trigger compares with, in base units; undefined until it is settled. */
+  balance: z.string().optional(),
+  /** A first read waiting for a second, equal one before it becomes `balance` (review R8). */
+  candidate: z.string().optional(),
+  polledAt: z.number().optional(),
+});
+type Watch = z.infer<typeof Watch>;
+
+const Stored = z.object({
+  id: z.string(),
+  /** A Schedule trigger fires on its cron; On Balance Change when the balance it watches moves. */
+  kind: z.enum(["cron", "balance"]).default("cron"),
+  watch: Watch.optional(),
+  scriptId: z.string(),
+  scriptName: z.string(),
+  triggerId: z.string(),
+  cron: z.string(),
+  timezone: z.string(),
+  mode: z.enum(["fork", "testnet"]),
+  /** The script's network; with the mode it names the place. Missing in schedules from before M8. */
+  network: z.enum(NETWORK_KEYS).optional(),
+  /** What schedules kept before M8 instead: they ran on Base or on Solana. */
+  family: z.enum(["evm", "solana"]).optional(),
+  request: GrantRequest,
+  state: z.enum(["active", "paused"]),
+  pausedReason: z.string().optional(),
+  grantId: z.string().optional(),
+  createdAt: z.number(),
+  checkedAt: z.number(),
+  lastRun: z
+    .object({
+      runId: z.string(),
+      at: z.number(),
+      status: z.string(),
+      message: z.string().optional(),
+    })
+    .optional(),
+  missed: z.object({ count: z.number(), recent: z.array(z.number()) }),
+  /** When it last started runs (balance schedules, for the hourly cap). */
+  fired: z.array(z.number()).default([]),
+  /** Failed runs in a row. */
+  failures: z.number().default(0),
+});
+type StoredSchedule = z.infer<typeof Stored>;
+
+export interface ScheduleView extends StoredSchedule {
+  /** The next times it fires (ms), whether active or not. */
+  readonly next: readonly number[];
+  readonly grant: GrantView | undefined;
+  readonly network: NetworkKey;
+}
+
+const MODE_OF_NETWORK = { fork: "fork", testnet: "testnet" } as const;
+
+/** A saved script's trigger, read from its graph. */
+interface FoundTrigger {
+  readonly graph: Graph;
+  readonly cron: string;
+  readonly timezone: string;
+  /** Never mainnet yet: its schedules arrive with auto-signing (ADR-0028 §B6). */
+  readonly mode: Exclude<RunnerMode, "mainnet">;
+  readonly network: NetworkKey;
+  readonly kind: "cron" | "balance";
+  readonly watch: Watch | undefined;
+}
+
+/** The addresses as their family writes them, or a refusal that names the odd one out. */
+function evmAddress(text: string, network: string): Address {
+  if (!isAddress(text)) {
+    throw new RequestError(400, `${text} is not an address of ${network}.`);
+  }
+  return getAddress(text);
+}
+
+function solanaAddressOf(text: string, network: string): SolanaAddress {
+  const parsed = SolanaAddressSchema.safeParse(text);
+  if (!parsed.success) {
+    throw new RequestError(400, `${text} is not an address of ${network}.`);
+  }
+  return parsed.data;
+}
+
+/**
+ * Runs scripts on their Schedule triggers (M6), each with its grant (ADR-0019). Without a live
+ * grant, with the kill switch on, or after the script changed, a schedule pauses, and every time
+ * it should have run counts as missed. The runner's restart pauses all of them: grants end with it.
+ */
+export class Scheduler {
+  #schedules: StoredSchedule[];
+  #timer: ReturnType<typeof setInterval> | undefined;
+  /** Set when the runner shuts down: from then on nothing changes (the restart pauses them). */
+  #stopped = false;
+
+  constructor(
+    private readonly o: {
+      readonly db: HiloDatabase;
+      readonly scripts: ScriptStore;
+      readonly wallets: WalletService;
+      readonly chains: ChainClients;
+      readonly solana: SolanaClients;
+      readonly runs: RunManager;
+      readonly grants: Grants;
+      readonly killSwitch: KillSwitch;
+      readonly notifier: Notifier;
+      /** The list changed (the editors reload it). */
+      readonly publish: () => void;
+      readonly now?: () => number;
+    },
+  ) {
+    this.#schedules = this.#load();
+    // Grants do not survive a restart, so no schedule is active after one.
+    for (const schedule of this.#schedules) {
+      if (schedule.state === "active") {
+        this.#pause(
+          schedule,
+          "The runner restarted, and grants end with it. Grant the schedule again to resume it.",
+        );
+      }
+    }
+    o.grants.onEnd((grant, reason) => {
+      if (this.#stopped) {
+        return;
+      }
+      for (const schedule of this.#schedules) {
+        if (schedule.grantId === grant.id && schedule.state === "active") {
+          this.#pause(schedule, reason);
+        }
+      }
+      this.#save();
+    });
+    this.#save();
+  }
+
+  #now(): number {
+    return (this.o.now ?? Date.now)();
+  }
+
+  #load(): StoredSchedule[] {
+    const text = getSetting(this.o.db, KEY);
+    if (text === undefined) {
+      return [];
+    }
+    const parsed = z.array(Stored).safeParse(JSON.parse(text));
+    return parsed.success ? parsed.data : [];
+  }
+
+  #save(): void {
+    setSetting(this.o.db, KEY, JSON.stringify(this.#schedules));
+    this.o.publish();
+  }
+
+  start(): void {
+    this.#timer ??= setInterval(() => {
+      this.tick();
+    }, TICK_MS);
+    this.#timer.unref();
+  }
+
+  /** For shutdown: stops looking, and stops recording anything. */
+  stop(): void {
+    this.#stopped = true;
+    clearInterval(this.#timer);
+    this.#timer = undefined;
+  }
+
+  list(): ScheduleView[] {
+    const now = this.#now();
+    return this.#schedules.map((schedule) => {
+      const grant =
+        schedule.grantId === undefined
+          ? undefined
+          : this.o.grants.list().find((view) => view.id === schedule.grantId);
+      let next: number[] = [];
+      try {
+        next =
+          schedule.kind === "cron"
+            ? new CronSchedule(schedule.cron, schedule.timezone).next(now, 3, 31)
+            : [];
+      } catch {
+        // Shown as no upcoming runs.
+      }
+      const network = schedule.network ?? DEFAULT_NETWORK[schedule.family ?? "evm"];
+      return { ...schedule, network, next, grant };
+    });
+  }
+
+  /** Schedules a saved script's Schedule trigger, with a new grant (needs the vault password). */
+  async create(
+    scriptId: string,
+    triggerId: string,
+    request: GrantRequest,
+    password: string,
+    shownHash: string,
+  ): Promise<ScheduleView> {
+    this.#refuseWhileKilled();
+    const found = this.#trigger(scriptId, triggerId);
+    this.#sameAsShown(found.graph, shownHash);
+    const duplicate = (): boolean =>
+      this.#schedules.some((s) => s.scriptId === scriptId && s.triggerId === triggerId);
+    if (duplicate()) {
+      throw new RequestError(409, "This trigger is already scheduled. Grant it again instead.");
+    }
+    return this.#exclusive(`trigger:${scriptId}:${triggerId}`, async () => {
+      const schedule = await this.#newSchedule(
+        { ...found, scriptId, triggerId },
+        request,
+        password,
+      );
+      // Checked again: another request may have scheduled it while the password was checked.
+      if (duplicate()) {
+        if (schedule.grantId !== undefined) {
+          this.o.grants.end(schedule.grantId, "This trigger was scheduled twice.");
+        }
+        throw new RequestError(409, "This trigger is already scheduled. Grant it again instead.");
+      }
+      this.#schedules.push(schedule);
+      this.#save();
+      return this.#view(schedule.id);
+    });
+  }
+
+  async #newSchedule(
+    found: FoundTrigger & { readonly scriptId: string; readonly triggerId: string },
+    request: GrantRequest,
+    password: string,
+  ): Promise<StoredSchedule> {
+    const { scriptId, triggerId, graph, cron, timezone, mode, network, kind, watch } = found;
+    const now = this.#now();
+    const schedule: StoredSchedule = {
+      id: randomUUID(),
+      scriptId,
+      scriptName: graph.name,
+      triggerId,
+      kind,
+      ...(watch === undefined ? {} : { watch }),
+      cron,
+      timezone,
+      mode,
+      network,
+      request,
+      state: "paused",
+      createdAt: now,
+      checkedAt: now,
+      missed: { count: 0, recent: [] },
+      fired: [],
+      failures: 0,
+    };
+    await this.#grant(schedule, graph, password);
+    return schedule;
+  }
+
+  /** One grant at a time per key: concurrent requests would leave a grant behind (review R4). */
+  readonly #busy = new Set<string>();
+
+  async #exclusive<T>(key: string, work: () => Promise<T>): Promise<T> {
+    if (this.#busy.has(key)) {
+      throw new RequestError(409, "This schedule is already being granted. Wait a moment.");
+    }
+    this.#busy.add(key);
+    try {
+      return await work();
+    } finally {
+      this.#busy.delete(key);
+    }
+  }
+
+  #refuseWhileKilled(): void {
+    if (this.o.killSwitch.tripped) {
+      throw new RequestError(409, "The kill switch is on. Reset it before granting a schedule.");
+    }
+  }
+
+  /**
+   * The password approves the script the user saw, not whatever is saved when it arrives
+   * (review R1): the editor sends the hash of what it shows.
+   */
+  #sameAsShown(graph: Graph, shownHash: string): void {
+    if (behaviorHash(graph) !== shownHash) {
+      throw new RequestError(
+        409,
+        "The script saved in the runner is not the one you see. Open it, check it, and grant it again.",
+      );
+    }
+  }
+
+  /**
+   * Grants a paused schedule again, for the script as the user sees it (`shownHash`), which must
+   * be the one saved in the runner.
+   */
+  async resume(
+    id: string,
+    password: string,
+    shownHash: string,
+    request?: GrantRequest,
+  ): Promise<ScheduleView> {
+    return this.#exclusive(`schedule:${id}`, () => this.#resume(id, password, shownHash, request));
+  }
+
+  async #resume(
+    id: string,
+    password: string,
+    shownHash: string,
+    request?: GrantRequest,
+  ): Promise<ScheduleView> {
+    const schedule = this.#find(id);
+    this.#refuseWhileKilled();
+    const { graph, cron, timezone, mode, network, watch } = this.#trigger(
+      schedule.scriptId,
+      schedule.triggerId,
+    );
+    this.#sameAsShown(graph, shownHash);
+    if (watch !== undefined) {
+      // Watch what the script says now, from a fresh look (a change while paused is not acted on).
+      schedule.watch = watch;
+    }
+    if (schedule.grantId !== undefined) {
+      this.o.grants.end(schedule.grantId, "Replaced by a new grant.");
+    }
+    Object.assign(schedule, {
+      cron,
+      timezone,
+      // The script may name another network now; the new grant is for that one.
+      mode,
+      network,
+      scriptName: graph.name,
+      request: request ?? schedule.request,
+      failures: 0,
+    });
+    await this.#grant(schedule, graph, password);
+    this.#save();
+    return this.#view(id);
+  }
+
+  pause(id: string): ScheduleView {
+    const schedule = this.#find(id);
+    if (schedule.grantId !== undefined) {
+      // Ending the grant pauses the schedule (onEnd), with this reason.
+      this.o.grants.end(schedule.grantId, "Paused in the editor.");
+    }
+    this.#pause(schedule, "Paused in the editor.", false);
+    this.#save();
+    return this.#view(id);
+  }
+
+  remove(id: string): void {
+    const schedule = this.#find(id);
+    if (schedule.grantId !== undefined) {
+      this.o.grants.end(schedule.grantId, "The schedule was deleted.");
+    }
+    this.#schedules = this.#schedules.filter((s) => s.id !== id);
+    this.#save();
+  }
+
+  /** Deletes every schedule and ends its grant: for the development vault reset. */
+  removeAll(reason: string): void {
+    for (const schedule of this.#schedules) {
+      if (schedule.grantId !== undefined) {
+        this.o.grants.end(schedule.grantId, reason);
+      }
+    }
+    this.#schedules = [];
+    this.#save();
+  }
+
+  /** Starts what is due, and counts what cannot run as missed. Called every few seconds. */
+  tick(): void {
+    if (this.#stopped) {
+      return;
+    }
+    const now = this.#now();
+    // Ends expired grants (and so pauses their schedules) even when nothing is due.
+    this.o.grants.list();
+    let changed = false;
+    for (const schedule of this.#schedules) {
+      if (schedule.kind === "balance") {
+        this.#watchBalance(schedule, now);
+        continue;
+      }
+      const from = Math.max(schedule.checkedAt, now - LOOK_BACK_MS);
+      let due: number[];
+      try {
+        due = new CronSchedule(schedule.cron, schedule.timezone).between(from, now, 20_000);
+      } catch {
+        due = [];
+      }
+      schedule.checkedAt = now;
+      if (due.length === 0) {
+        continue;
+      }
+      changed = true;
+      this.#fire(schedule, due, now);
+    }
+    if (changed) {
+      this.#save();
+    }
+  }
+
+  /** Runs once for the last of `due`, or counts them all as missed when it cannot. */
+  #fire(schedule: StoredSchedule, due: readonly number[], now: number): void {
+    const blocked = this.#blocked(schedule);
+    if (blocked !== undefined) {
+      if (schedule.state === "active") {
+        this.#pause(schedule, blocked);
+      }
+      this.#miss(schedule, due);
+      return;
+    }
+    const running = schedule.lastRun !== undefined && this.o.runs.isActive(schedule.lastRun.runId);
+    if (running) {
+      this.#miss(schedule, due);
+      return;
+    }
+    // After a pause in the runner's process (sleep), run once, not once per missed minute.
+    this.#miss(schedule, due.slice(0, -1));
+    schedule.fired = [...schedule.fired.filter((at) => now - at < HOUR_MS), now];
+    this.#run(schedule, due.at(-1) ?? now);
+  }
+
+  readonly #polling = new Set<string>();
+
+  /** Looks at the watched balance every `pollSeconds`; a change fires the trigger. */
+  #watchBalance(schedule: StoredSchedule, now: number): void {
+    const { watch } = schedule;
+    if (
+      watch === undefined ||
+      this.#polling.has(schedule.id) ||
+      now - (watch.polledAt ?? 0) < watch.pollSeconds * 1000
+    ) {
+      return;
+    }
+    this.#polling.add(schedule.id);
+    watch.polledAt = now;
+    void this.poll(schedule.id).finally(() => {
+      this.#polling.delete(schedule.id);
+    });
+  }
+
+  /**
+   * One look at a watched balance. The first look only remembers it; a later different one fires
+   * the trigger (or counts as missed when the schedule cannot run). Public for tests.
+   */
+  async poll(id: string): Promise<void> {
+    const schedule = this.#schedules.find((candidate) => candidate.id === id);
+    const watch = schedule?.watch;
+    if (schedule === undefined || watch === undefined) {
+      return;
+    }
+    let balance: string;
+    try {
+      const { address, token } = watch;
+      const amount =
+        token.family === "solana"
+          ? await this.o.solana.balanceOf(address as SolanaAddress, token)
+          : await this.o.chains.balanceOf(getAddress(address), evmToken(token));
+      balance = amount.raw.toString();
+    } catch {
+      // The network is unreachable: look again next time.
+      return;
+    }
+    if (this.#stopped) {
+      return;
+    }
+    const before = watch.balance;
+    if (before === undefined) {
+      // A baseline needs two equal reads: public RPCs balance requests over nodes that lag each
+      // other, and one stale read after the script's own run would fire it again (review R8).
+      if (watch.candidate === balance) {
+        watch.balance = balance;
+        delete watch.candidate;
+      } else {
+        watch.candidate = balance;
+      }
+    } else if (before !== balance) {
+      watch.balance = balance;
+      const now = this.#now();
+      schedule.fired = schedule.fired.filter((at) => now - at < HOUR_MS);
+      if (schedule.fired.length >= MAX_BALANCE_RUNS_PER_HOUR) {
+        // Anyone can send to a wallet: a stream of tiny deposits must not start a stream of runs.
+        this.#miss(schedule, [now]);
+      } else {
+        this.#fire(schedule, [now], now);
+      }
+    }
+    this.#save();
+  }
+
+  /** Why an active schedule cannot run now, or undefined. Ends a grant the script outgrew. */
+  #blocked(schedule: StoredSchedule): string | undefined {
+    if (schedule.state === "paused") {
+      return schedule.pausedReason ?? "Paused.";
+    }
+    if (this.o.killSwitch.tripped) {
+      return `The kill switch is on: ${this.o.killSwitch.reason ?? "pressed"}.`;
+    }
+    const grant = schedule.grantId === undefined ? undefined : this.o.grants.get(schedule.grantId);
+    if (grant === undefined) {
+      return "The grant ended. Grant the schedule again to resume it.";
+    }
+    const graph = this.o.scripts.get(schedule.scriptId);
+    if (graph === undefined) {
+      return "The script was deleted from the runner.";
+    }
+    if (behaviorHash(graph) !== grant.graphHash) {
+      const reason =
+        "The script changed since it was granted, so the grant no longer covers it. Grant it again to approve this version.";
+      this.o.grants.end(grant.id, reason);
+      return reason;
+    }
+    return undefined;
+  }
+
+  #run(schedule: StoredSchedule, at: number): void {
+    const graph = this.o.scripts.get(schedule.scriptId);
+    const grantId = schedule.grantId;
+    if (graph === undefined || grantId === undefined) {
+      return;
+    }
+    try {
+      const runId = this.o.runs.start(graph, schedule.triggerId, schedule.mode, undefined, {
+        grantId,
+        onFinished: (result) => {
+          this.#finished(schedule.id, runId, result);
+        },
+      });
+      schedule.lastRun = { runId, at, status: "running" };
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      schedule.lastRun = { runId: "", at, status: "failed", message };
+      this.#tell(`Hilo: the scheduled run of "${schedule.scriptName}" could not start: ${message}`);
+    }
+  }
+
+  #finished(id: string, runId: string, result: RunResult): void {
+    if (this.#stopped) {
+      return;
+    }
+    const schedule = this.#schedules.find((s) => s.id === id);
+    if (schedule?.lastRun?.runId !== runId) {
+      return;
+    }
+    const message = result.error?.message;
+    schedule.lastRun = {
+      ...schedule.lastRun,
+      status: result.status,
+      ...(message === undefined ? {} : { message }),
+    };
+    if (schedule.watch !== undefined) {
+      // The run usually moved this very balance (a sweep): settle a new baseline without firing,
+      // so a script never triggers itself in a loop.
+      delete schedule.watch.balance;
+      delete schedule.watch.candidate;
+      schedule.watch.polledAt = 0;
+    }
+    if (result.status === "failed") {
+      schedule.failures += 1;
+      if (schedule.failures >= MAX_FAILURES_IN_A_ROW && schedule.state === "active") {
+        this.#pause(
+          schedule,
+          `Its last ${String(schedule.failures)} runs failed (the last: ${message ?? "see Run History"}). Fix the script, then grant it again.`,
+        );
+      } else if (schedule.failures === 1) {
+        // One message when it starts failing, not one per run (review R9).
+        this.#tell(
+          `Hilo: the scheduled run of "${schedule.scriptName}" failed: ${message ?? "see Run History"}`,
+        );
+      }
+    } else if (result.status === "succeeded") {
+      schedule.failures = 0;
+    }
+    this.#save();
+  }
+
+  #miss(schedule: StoredSchedule, times: readonly number[]): void {
+    if (times.length === 0) {
+      return;
+    }
+    schedule.missed = {
+      count: schedule.missed.count + times.length,
+      recent: [...schedule.missed.recent, ...times].slice(-RECENT_MISSES),
+    };
+  }
+
+  #pause(schedule: StoredSchedule, reason: string, tell = true): void {
+    const grantId = schedule.grantId;
+    schedule.state = "paused";
+    schedule.pausedReason = reason;
+    delete schedule.grantId;
+    if (grantId !== undefined) {
+      // Whatever paused it, the key goes with the grant (review R2). Ending it here finds this
+      // schedule already paused, so it does not pause it twice.
+      this.o.grants.end(grantId, reason);
+    }
+    if (tell) {
+      this.#tell(`Hilo: the schedule of "${schedule.scriptName}" is paused. ${reason}`);
+    }
+  }
+
+  #tell(message: string): void {
+    if (this.o.notifier.configured) {
+      void this.o.notifier.send(message).catch(() => undefined);
+    }
+  }
+
+  async #grant(schedule: StoredSchedule, graph: Graph, password: string): Promise<void> {
+    const chain = findChain(graph.settings.chainDefault);
+    if (chain === undefined) {
+      throw new RequestError(400, "The script's network is unknown.");
+    }
+    const { request } = schedule;
+    const scope =
+      chain.family === "evm"
+        ? await this.#evmScope(schedule, graph, chain)
+        : await this.#solanaScope(schedule, graph, chain);
+    let grant;
+    try {
+      grant = await this.o.grants.create(scope, request.hours, password);
+    } catch (error) {
+      throw error instanceof GrantError ? new RequestError(400, error.message) : error;
+    }
+    if (this.o.killSwitch.tripped) {
+      // Pressed while the password was being checked: its trip already ended the other grants.
+      this.o.grants.end(grant.id, "The kill switch is on.");
+      throw new RequestError(409, "The kill switch is on. Reset it before granting a schedule.");
+    }
+    schedule.grantId = grant.id;
+    schedule.state = "active";
+    delete schedule.pausedReason;
+  }
+
+  #walletId({ request }: StoredSchedule): string {
+    try {
+      return this.o.wallets.get(request.walletId).id;
+    } catch {
+      throw new RequestError(400, "Choose one of your wallets for the schedule.");
+    }
+  }
+
+  async #evmScope(
+    schedule: StoredSchedule,
+    graph: Graph,
+    chain: EvmChainInfo,
+  ): Promise<GrantScope> {
+    const { request } = schedule;
+    const wallet = this.o.wallets.getEvm(this.#walletId(schedule));
+    const budgets: GrantBudget[] = [];
+    for (const budget of request.budgets) {
+      const token =
+        budget.token === "native"
+          ? { symbol: chain.nativeSymbol, decimals: chain.nativeDecimals }
+          : await this.o.chains.tokenInfo(chain.key, evmAddress(budget.token, chain.name));
+      budgets.push({
+        token: budget.token === "native" ? "native" : budget.token.toLowerCase(),
+        symbol: token.symbol,
+        decimals: token.decimals,
+        perTx: parseUnits(budget.perTx, token.decimals),
+        total: parseUnits(budget.total, token.decimals),
+      });
+    }
+    const recipients: Address[] = [
+      ...request.recipients.map((address) => evmAddress(address, chain.name)),
+      ...(request.ownWallets
+        ? evmWallets(this.o.wallets.inVault(vaultOfNetwork(chain.network))).map(
+            (own) => own.address,
+          )
+        : []),
+    ];
+    const router = request.swaps ? (await this.o.chains.dex(chain.key)).router : undefined;
+    return {
+      family: "evm",
+      scriptId: schedule.scriptId,
+      graphHash: behaviorHash(graph),
+      walletId: wallet.id,
+      walletIndex: wallet.index,
+      address: wallet.address,
+      chainKey: chain.key,
+      budgets,
+      recipients,
+      router,
+    };
+  }
+
+  /** Budgets per mint, base58 recipients, and swaps through Jupiter (ADR-0022 §7). */
+  async #solanaScope(
+    schedule: StoredSchedule,
+    graph: Graph,
+    chain: SolanaChainInfo,
+  ): Promise<GrantScope> {
+    const { request } = schedule;
+    const wallet = this.o.wallets.getSolana(this.#walletId(schedule));
+    const budgets: GrantBudget[] = [];
+    for (const budget of request.budgets) {
+      const token =
+        budget.token === "native" ? "native" : solanaAddressOf(budget.token, chain.name);
+      const { symbol, decimals } = (await this.o.solana.describeToken(chain.key, token)).token;
+      budgets.push({
+        token,
+        symbol,
+        decimals,
+        perTx: parseUnits(budget.perTx, decimals),
+        total: parseUnits(budget.total, decimals),
+      });
+    }
+    if (request.swaps) {
+      if (!this.o.solana.config(chain.key).swaps) {
+        throw new RequestError(
+          400,
+          `Swaps are not available on ${chain.name}: Jupiter only works with mainnet's pools. Schedule it on the local Solana fork.`,
+        );
+      }
+      await this.o.solana.requireProgram(chain.key, "Jupiter", JUPITER_PROGRAM_ADDRESS);
+    }
+    return {
+      family: "solana",
+      scriptId: schedule.scriptId,
+      graphHash: behaviorHash(graph),
+      walletId: wallet.id,
+      walletIndex: wallet.index,
+      address: wallet.address,
+      chainKey: chain.key,
+      budgets,
+      recipients: [
+        ...request.recipients.map((address) => solanaAddressOf(address, chain.name)),
+        ...(request.ownWallets
+          ? solanaWallets(this.o.wallets.inVault(vaultOfNetwork(chain.network))).map(
+              (own) => own.address,
+            )
+          : []),
+      ],
+      swaps: request.swaps,
+    };
+  }
+
+  /** The saved script and its Schedule trigger, checked. */
+  #trigger(scriptId: string, triggerId: string): FoundTrigger {
+    const graph = this.o.scripts.get(scriptId);
+    if (graph === undefined) {
+      throw new RequestError(404, "Save the script to the runner first, then schedule it.");
+    }
+    const node = graph.nodes.find((candidate) => candidate.id === triggerId);
+    const chain = findChain(graph.settings.chainDefault);
+    const version = chain?.network;
+    const network = networkOfChain(graph.settings.chainDefault)?.key;
+    if (network === undefined || (version !== "fork" && version !== "testnet")) {
+      throw new RequestError(
+        400,
+        version === "mainnet"
+          ? "Schedules do not run on mainnet yet: they arrive with auto-signing. Run the script yourself."
+          : "Schedules run on the local fork or a testnet only.",
+      );
+    }
+    const mode = MODE_OF_NETWORK[version];
+    if (node?.type === "trigger.onBalanceChange") {
+      const watch = this.#watchOf(graph, node);
+      return { graph, cron: "", timezone: "UTC", mode, network, kind: "balance", watch };
+    }
+    if (node?.type !== "trigger.schedule") {
+      throw new RequestError(
+        400,
+        "Pick a Schedule or On Balance Change block of the script to schedule.",
+      );
+    }
+    const config = nodeRegistry.get("trigger.schedule")?.config.safeParse(node.config);
+    const parsed = z.object({ cron: z.string(), timezone: z.string() }).safeParse(config?.data);
+    if (config?.success !== true || !parsed.success) {
+      throw new RequestError(400, "The Schedule block's settings are not valid. Fix them first.");
+    }
+    try {
+      new CronSchedule(parsed.data.cron, parsed.data.timezone);
+    } catch (error) {
+      throw new RequestError(400, error instanceof Error ? error.message : String(error));
+    }
+    return { graph, ...parsed.data, mode, network, kind: "cron", watch: undefined };
+  }
+
+  /** What an On Balance Change block watches: its wallet and token literals, and how often. */
+  #watchOf(graph: Graph, node: Graph["nodes"][number]): Watch {
+    const wallet = decodeValue("wallet", node.literals.wallet);
+    if (!wallet.ok || wallet.typed.type !== "wallet") {
+      throw new RequestError(400, "Choose the wallet the On Balance Change block watches.");
+    }
+    let token: TokenRef = nativeToken(graph.settings.chainDefault);
+    if (node.literals.token !== undefined) {
+      const decoded = decodeValue("token", node.literals.token);
+      if (!decoded.ok || decoded.typed.type !== "token") {
+        throw new RequestError(400, "The On Balance Change block's token is not valid.");
+      }
+      token = decoded.typed.value;
+    }
+    if (addressFamily(wallet.typed.value.address) !== token.family) {
+      throw new RequestError(
+        400,
+        "The On Balance Change block's wallet and token are of different networks. Pick both on the same one.",
+      );
+    }
+    const config = nodeRegistry.get("trigger.onBalanceChange")?.config.safeParse(node.config);
+    const poll = z.object({ pollSeconds: z.number() }).safeParse(config?.data);
+    return {
+      address: wallet.typed.value.address,
+      token,
+      pollSeconds: poll.success ? poll.data.pollSeconds : 60,
+    };
+  }
+
+  #find(id: string): StoredSchedule {
+    const schedule = this.#schedules.find((s) => s.id === id);
+    if (schedule === undefined) {
+      throw new RequestError(404, "There is no such schedule.");
+    }
+    return schedule;
+  }
+
+  #view(id: string): ScheduleView {
+    const view = this.list().find((schedule) => schedule.id === id);
+    if (view === undefined) {
+      throw new RequestError(404, "There is no such schedule.");
+    }
+    return view;
+  }
+}

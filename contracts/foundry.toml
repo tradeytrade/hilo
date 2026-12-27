@@ -1,0 +1,10 @@
+# Test-only contracts for Hilo's integration tests. They are deployed to local anvil chains only.
+[profile.default]
+src = "src"
+out = "out"
+cache_path = "cache"
+solc_version = "0.8.30"
+optimizer = true
+optimizer_runs = 200
+bytecode_hash = "none"
+cbor_metadata = false

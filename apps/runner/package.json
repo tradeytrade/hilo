@@ -1,0 +1,50 @@
+{
+  "name": "@hilo/runner",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Local Hilo runner: execution, keys, scheduler and API. Binds to 127.0.0.1 only.",
+  "scripts": {
+    "dev": "tsx watch --clear-screen=false src/main.ts",
+    "build": "node build.mjs",
+    "start": "node dist/main.js",
+    "typecheck": "tsc -p tsconfig.json",
+    "test:unit": "vitest run --root ../.. --project unit --project unit-dom --passWithNoTests apps/runner/",
+    "db:generate": "drizzle-kit generate"
+  },
+  "dependencies": {
+    "@fastify/websocket": "^11.3.8",
+    "@hilo/chain": "workspace:*",
+    "@hilo/engine": "workspace:*",
+    "@hilo/graph": "workspace:*",
+    "@hilo/nodes": "workspace:*",
+    "@noble/curves": "^2.4.0",
+    "@scure/bip32": "^2.4.0",
+    "@scure/bip39": "^2.4.0",
+    "@solana-program/compute-budget": "0.20.0",
+    "@solana-program/system": "0.16.0",
+    "@solana-program/token": "0.19.0",
+    "@solana-program/token-2022": "0.21.0",
+    "@solana/kit": "8.6.0",
+    "@zxcvbn-ts/core": "^4.3.0",
+    "@zxcvbn-ts/language-common": "^4.2.0",
+    "@zxcvbn-ts/language-en": "^4.1.2",
+    "better-sqlite3": "^13.2.0",
+    "drizzle-orm": "^0.45.4",
+    "fastify": "^5.12.8",
+    "micro-key-producer": "0.11.0",
+    "pino": "^10.4.0",
+    "viem": "^2.58.8",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/better-sqlite3": "^9.6.0",
+    "@types/node": "^26.6.11",
+    "@types/ws": "^8.18.2",
+    "drizzle-kit": "^0.31.11",
+    "ed25519-hd-key": "2.0.0",
+    "esbuild": "^0.28.2",
+    "tsx": "^4.23.15",
+    "ws": "^8.23.1"
+  }
+}

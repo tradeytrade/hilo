@@ -1,0 +1,19 @@
+{
+  "name": "@hilo/nodes",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Node definitions (one file per node) and the node registry.",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json",
+    "test:unit": "vitest run --root ../.. --project unit --project unit-dom --passWithNoTests packages/nodes/"
+  },
+  "dependencies": {
+    "@hilo/engine": "workspace:*",
+    "@hilo/graph": "workspace:*",
+    "zod": "^4.6.7"
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "name": "@hilo/graph",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Graph schema, pin types, validation and serialization (shared, pure).",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json",
+    "test:unit": "vitest run --root ../.. --project unit --project unit-dom --passWithNoTests packages/graph/"
+  },
+  "dependencies": {
+    "zod": "^4.6.7"
+  }
+}

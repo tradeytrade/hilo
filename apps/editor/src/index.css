@@ -1,0 +1,186 @@
+/* React Flow's styles must lose to Tailwind utilities, so its layer comes before them. */
+@layer theme, base, xyflow, components, utilities;
+
+@import "tailwindcss";
+@import "@xyflow/react/base.css";
+@import "@hilo/ui/tokens.css";
+
+/* Tailwind only scans this app by default; include the shared component package. */
+@source "../../../packages/ui/src";
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+
+  body {
+    margin: 0;
+    overflow: hidden;
+    background: var(--color-bg);
+    color: var(--color-ink);
+    font-family: var(--font-sans);
+    font-size: 13px;
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+    color-scheme: dark;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--color-brand);
+    outline-offset: 2px;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      transition-duration: 0.01ms !important;
+    }
+  }
+}
+
+@layer components {
+  .react-flow {
+    --xy-background-color: var(--color-canvas);
+    --xy-minimap-background-color: var(--color-panel);
+    --xy-minimap-mask-background-color: #16171ab0;
+    --xy-controls-button-background-color: var(--color-panel-2);
+    --xy-controls-button-background-color-hover: var(--color-node);
+    --xy-controls-button-color: var(--color-ink);
+    --xy-controls-button-border-color: var(--color-line);
+    --xy-selection-background-color: #ff3d7f1a;
+    --xy-selection-border: 1px solid var(--color-brand);
+    --xy-attribution-background-color: transparent;
+  }
+
+  .react-flow,
+  .react-flow__attribution {
+    user-select: none;
+  }
+
+  .react-flow__controls {
+    display: flex;
+    gap: 4px;
+  }
+
+  .react-flow__controls-button {
+    display: grid;
+    place-items: center;
+    width: 26px;
+    height: 26px;
+    border-radius: 5px;
+    background: var(--color-panel-2);
+    color: var(--color-ink);
+  }
+
+  .react-flow__controls-button:hover {
+    background: var(--color-line);
+  }
+
+  .react-flow__controls-button svg {
+    width: 12px;
+    fill: currentColor;
+  }
+
+  .react-flow__attribution a {
+    color: var(--color-faint);
+  }
+
+  .react-flow__node:focus-visible .hilo-block {
+    outline: 2px solid var(--color-brand);
+    outline-offset: 2px;
+  }
+
+  .hilo-pin {
+    width: 11px;
+    height: 11px;
+    min-width: 0;
+    min-height: 0;
+    border-width: 2px;
+    border-style: solid;
+    border-radius: 50%;
+  }
+
+  /* Stays on the label line when an editor wraps below it. */
+  .hilo-row > .hilo-pin {
+    top: 11px;
+  }
+
+  /* A larger area to grab, without a larger dot. */
+  .hilo-pin::after {
+    content: "";
+    position: absolute;
+    inset: -6px;
+  }
+
+  .hilo-pin-exec {
+    border: 0;
+    border-radius: 2px;
+    clip-path: polygon(0 0, 60% 0, 100% 50%, 60% 100%, 0 100%);
+  }
+
+  /* Four small squares: several of the same thing. */
+  .hilo-pin-list {
+    border: 0;
+    border-radius: 1px;
+    mask:
+      linear-gradient(90deg, #000 4.5px, transparent 4.5px 6.5px, #000 6.5px),
+      linear-gradient(#000 4.5px, transparent 4.5px 6.5px, #000 6.5px);
+    mask-composite: intersect;
+  }
+
+  .hilo-pin[data-target="match"] {
+    box-shadow: 0 0 0 4px #ffffff30;
+  }
+
+  /* Comment frames let clicks through, except on their header and resize handles. */
+  .react-flow__resize-control {
+    pointer-events: all;
+  }
+
+  /*
+   * After a box select, React Flow keeps a rectangle over the selection and redraws it around
+   * whatever is selected next, swallowing clicks (xyflow issue 6156). Blocks show their own outline.
+   */
+  .react-flow__nodesselection-rect {
+    pointer-events: none;
+    border-color: transparent;
+    background: transparent;
+  }
+
+  .hilo-running {
+    animation: hilo-glow 1.2s ease-in-out infinite;
+  }
+
+  .hilo-flowing {
+    fill: none;
+    stroke-width: 2;
+    stroke-dasharray: 4 14;
+    stroke-linecap: round;
+    animation: hilo-flow 0.6s linear infinite;
+    pointer-events: none;
+  }
+}
+
+@keyframes hilo-glow {
+  0%,
+  100% {
+    box-shadow:
+      0 0 0 2px var(--color-info),
+      0 0 14px 2px var(--color-info);
+  }
+  50% {
+    box-shadow:
+      0 0 0 2px var(--color-info),
+      0 0 26px 6px var(--color-info);
+  }
+}
+
+@keyframes hilo-flow {
+  to {
+    stroke-dashoffset: -18;
+  }
+}

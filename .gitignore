@@ -1,0 +1,46 @@
+# --- Secrets & local state (never commit) ---
+.env
+.env.*
+!.env.example
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+keystore*.json
+keystore*.json.*
+*.keystore
+runner.token
+sessions.json
+.hilo/
+
+# --- Dependencies & build output ---
+node_modules/
+dist/
+build/
+*.tsbuildinfo
+.turbo/
+.vite/
+
+# --- Test output ---
+coverage/
+playwright-report/
+test-results/
+artifacts/
+blob-report/
+
+# --- Foundry ---
+out/
+cache/
+broadcast/
+
+# --- Editors & OS ---
+.vscode/*
+!.vscode/extensions.json
+!.vscode/settings.json
+.idea/
+.DS_Store
+Thumbs.db
+*.log
+.claude/settings.local.json

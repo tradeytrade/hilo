@@ -1,0 +1,1 @@
+ALTER TABLE `wallets` ADD `archived_at` integer;

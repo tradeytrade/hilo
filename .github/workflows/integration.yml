@@ -1,0 +1,82 @@
+name: Integration (Anvil)
+
+# Pushes to main, and pull requests. A branch with a pull request is tested by its pull request
+# runs only: a push run as well would repeat the same work, and share the upstream RPC keys with it.
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: integration-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  anvil:
+    name: Integration tests against Anvil
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      # Read-only Base RPC for fork tests. Without the secret they use Base's public RPC.
+      BASE_RPC_URL: ${{ secrets.BASE_RPC_URL }}
+      # The suite every network runs (networks.int.test.ts) runs here for Base; the others have
+      # their own jobs below.
+      HILO_FORK_NETWORKS: base
+      # Read-only Solana mainnet RPC for the Surfpool fork (the Jupiter tests). They skip without it.
+      SOLANA_MAINNET_RPC_URL: ${{ secrets.SOLANA_MAINNET_RPC_URL }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: foundry-rs/foundry-toolchain@v1
+        with:
+          version: v1.10.1
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: anvil --version
+      # Surfpool for the Solana suites (ADR-0022): the pinned release, checked against its digest.
+      - name: Install Surfpool 1.10.0
+        env:
+          SURFPOOL_SHA256: 7176fc4aef3dc5bc04890fb1a1e97521f02a4057e237bfd450c348c632b10d8e
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/surfpool.tar.gz" \
+            https://github.com/txtx/surfpool/releases/download/v1.10.0/surfpool-linux-x64.tar.gz
+          echo "$SURFPOOL_SHA256  $RUNNER_TEMP/surfpool.tar.gz" | sha256sum --check
+          mkdir -p "$HOME/.surfpool/1.10.0"
+          tar -xzf "$RUNNER_TEMP/surfpool.tar.gz" -C "$HOME/.surfpool/1.10.0"
+          "$HOME/.surfpool/1.10.0/surfpool" --version
+      - run: pnpm test:integration
+
+  # One job per EVM network, so a slow RPC fails one named job (ADR-0024). Each forks its mainnet
+  # through its secret or, without one, its public RPC: a network is never skipped silently.
+  networks:
+    name: Fork of ${{ matrix.network }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        network: [arbitrum, optimism, polygon, bnb]
+    env:
+      HILO_FORK_NETWORKS: ${{ matrix.network }}
+      ARBITRUM_RPC_URL: ${{ secrets.ARBITRUM_RPC_URL }}
+      OPTIMISM_RPC_URL: ${{ secrets.OPTIMISM_RPC_URL }}
+      POLYGON_RPC_URL: ${{ secrets.POLYGON_RPC_URL }}
+      BNB_RPC_URL: ${{ secrets.BNB_RPC_URL }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: foundry-rs/foundry-toolchain@v1
+        with:
+          version: v1.10.1
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec vitest run --project integration apps/runner/src/tx/networks.int.test.ts --retry 2

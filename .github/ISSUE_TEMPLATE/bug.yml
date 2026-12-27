@@ -1,0 +1,46 @@
+name: Bug
+description: Something does not work as it should
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Never paste a recovery phrase, private key, password or API key**, and check your screenshots and logs for them.
+        A security problem goes to the [private form](https://github.com/tradeytrade/hilo/security/advisories/new) instead.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How can we see it too?
+      description: Step by step. An exported script helps (menu › Export JSON), but it contains your wallets' addresses.
+    validations:
+      required: true
+  - type: dropdown
+    id: mode
+    attributes:
+      label: Mode
+      options: [Simulation, Fork, Testnet, Mainnet, Not about a run]
+    validations:
+      required: true
+  - type: input
+    id: network
+    attributes:
+      label: Network
+      placeholder: Base
+  - type: input
+    id: system
+    attributes:
+      label: System and commit
+      placeholder: Windows 11, Chrome, commit 1a2b3c4
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: Console output
+      render: text

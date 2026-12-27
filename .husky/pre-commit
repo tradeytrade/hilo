@@ -1,0 +1,8 @@
+# Lint and format the staged files, then typecheck and unit-test the working tree. Turbo caches
+# per package, so only packages whose files changed (and the ones that depend on them) run again.
+# Windows limits a command to 8191 characters: a long list of files is split into several commands.
+pnpm exec lint-staged --max-arg-length 6000 || exit 1
+pnpm verify || {
+  echo "pre-commit: typecheck or unit tests failed, so nothing was committed (see above)." >&2
+  exit 1
+}

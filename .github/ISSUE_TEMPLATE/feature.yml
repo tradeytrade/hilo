@@ -1,0 +1,19 @@
+name: Idea
+description: A new block, network, or a better way to do something
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What do you want to do?
+      description: The goal, rather than the solution.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: How could Hilo help?
+  - type: textarea
+    id: now
+    attributes:
+      label: How do you do it today?

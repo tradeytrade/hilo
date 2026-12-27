@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Security problem
+    url: https://github.com/tradeytrade/hilo/security/advisories/new
+    about: Report it privately, never in a public issue.
+  - name: Setup guide
+    url: https://github.com/tradeytrade/hilo/blob/main/docs/SETUP.md
+    about: RPCs, Jupiter, Telegram and local chains.
