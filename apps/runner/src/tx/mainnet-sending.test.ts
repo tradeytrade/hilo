@@ -14,6 +14,7 @@ import type { ConfirmationMessage, ConfirmationView, Decision } from "./confirma
 import type * as Lock from "./mainnet-lock";
 import type { WriteIntent } from "./pipeline";
 import { ViemTxChain } from "./tx-chain";
+import { evmTx } from "./tx-store";
 
 /** Opens the lock for these tests only, which send to a fake chain in memory: never to a network. */
 const lock = vi.hoisted(() => ({ open: true }));
@@ -222,6 +223,38 @@ describe("sending on mainnet (ADR-0028 §B4)", () => {
     await expect(send(intent)).rejects.toThrow(/^Mainnet is off/);
     expect(asked).toHaveLength(1);
     expect(chain.sent).toHaveLength(0);
+  });
+
+  it("keeps its history readable while mainnet is off", async () => {
+    await send(transfer());
+    runner.ctx.mainnet.set(false);
+    const listed = await runner.call("GET", "/api/v1/transactions");
+    expect(listed.statusCode).toBe(200);
+    expect(listed.body).toContain("https://basescan.org/tx/0x");
+    expect(runner.ctx.solana.explorerTx("solana", "sig")).toBe(
+      "https://explorer.solana.com/tx/sig",
+    );
+  });
+
+  it("does not call a transaction replaced until its receipt had time to appear", async () => {
+    // Its nonce is used at once, and its receipt is listed only after many looks.
+    chain.hideReceiptLookups = 20;
+    expect((await send(transfer())).tx.state).toBe("confirmed");
+  });
+
+  it("cancels with the gas the network asks for, not a fixed amount", async () => {
+    chain.autoMine = false;
+    const sending = send(transfer());
+    const outcome = expect(sending).rejects.toThrow();
+    await vi.waitFor(() => {
+      expect(chain.sent).toHaveLength(1);
+    });
+    vi.spyOn(chain, "estimateGas").mockResolvedValue(100_000n);
+    chain.autoMine = true;
+    const [tx] = runner.ctx.pipeline.store.list().map(evmTx);
+    const cancel = await runner.ctx.pipeline.replace(tx?.id ?? "", "cancel");
+    expect(cancel.fields.gas).toBe("120000");
+    await outcome;
   });
 
   it("needs the mainnet password above the small amount, not the development one", async () => {

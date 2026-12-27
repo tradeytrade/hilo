@@ -6,17 +6,11 @@ import {
   type ChainClients,
   type DataFeeRequest,
 } from "@hilo/chain";
-import {
-  BaseError,
-  HttpRequestError,
-  SocketClosedError,
-  TimeoutError,
-  WebSocketRequestError,
-  keccak256,
-  type Address,
-  type Hex,
-} from "viem";
+import { keccak256, type Address, type Hex } from "viem";
 import { assertMaySendOn } from "./mainnet-lock";
+
+/** A node looked at the bytes and turned them down, so this send passed nothing on. */
+export class RefusedError extends ChainError {}
 
 export interface CallRequest {
   readonly from: Address;
@@ -70,14 +64,30 @@ function alreadyKnown(error: unknown): boolean {
   return /already known|known transaction|already imported/i.test(text);
 }
 
-/** No answer from the node (timeout, connection lost): unlike a refusal, the outcome is unknown. */
-function noAnswer(error: unknown): boolean {
-  const unanswered = (cause: unknown): boolean =>
-    cause instanceof HttpRequestError ||
-    cause instanceof TimeoutError ||
-    cause instanceof SocketClosedError ||
-    cause instanceof WebSocketRequestError;
-  return error instanceof BaseError ? error.walk(unanswered) !== null : false;
+/**
+ * Answers that prove a node looked at the bytes and turned them down. Only these free the nonce and
+ * the limits, so that a step may sign again. Any other error (a timeout behind the provider, "internal
+ * error", a full mempool) may come after the bytes were passed on. "Nonce too low" is not here either:
+ * it is also the answer when a provider sends the same bytes twice and the first already landed.
+ */
+const REFUSALS = [
+  /insufficient funds/i,
+  /underpriced/i,
+  /intrinsic gas/i,
+  /(exceeds|exceeded).{0,12}block gas limit/i,
+  /(max )?fee per gas (less than|lower than|is less than).{0,12}base ?fee/i,
+  /priority fee per gas higher than max fee/i,
+  /fee .{0,40}exceeds the configured cap/i,
+  /invalid (sender|signature|chain ?id)/i,
+  /transaction type not supported/i,
+  /nonce too high/i,
+];
+
+/** The node's own words, without the RPC URL viem would quote. */
+function nodeSaid(error: unknown): string {
+  return error instanceof Error && "details" in error && typeof error.details === "string"
+    ? error.details.replace(/https?:\/\/\S+/g, "[url]").slice(0, 160)
+    : "no details";
 }
 
 /** How long a transaction sent through a protected RPC may stay unseen before it is sent again. */
@@ -163,17 +173,12 @@ export class ViemTxChain implements TxChain {
       if (error instanceof RevertedError || error instanceof ChainError) {
         throw error;
       }
-      if (noAnswer(error)) {
-        // The bytes may have arrived: this is not a refusal, and the caller keeps waiting for them.
-        throw new ChainError("The network did not answer while sending the transaction.");
+      const said = nodeSaid(error);
+      if (REFUSALS.some((refusal) => refusal.test(said))) {
+        throw new RefusedError(`The network refused the transaction (${said}).`);
       }
-      // The node's own reason (e.g. "nonce too low", "replacement transaction underpriced"),
-      // without the RPC URL viem would quote.
-      const details =
-        error instanceof Error && "details" in error && typeof error.details === "string"
-          ? error.details.replace(/https?:\/\/\S+/g, "[url]").slice(0, 160)
-          : "no details";
-      throw new ChainError(`The network refused the transaction (${details}).`);
+      // The bytes may have arrived: this is not a refusal, and the caller keeps waiting for them.
+      throw new ChainError(`The network did not confirm that it took the transaction (${said}).`);
     }
   }
 

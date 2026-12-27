@@ -6,6 +6,7 @@ import { startTestRunner, TEST_PASSWORD, type TestRunner } from "../testing/runn
 import { digestOf } from "./authorization";
 import type { ConfirmationMessage, ConfirmationView } from "./confirmations";
 import { STAGES, type Stage, type WalletOfIntent, type WriteIntent } from "./pipeline";
+import { RefusedError } from "./tx-chain";
 import { evmTx } from "./tx-store";
 
 /** FakeChain: 21,000 gas plus 20 %, at 3 gwei. */
@@ -333,7 +334,7 @@ describe("the pre-flight pipeline", () => {
     });
 
     it("a refused broadcast fails at once and frees its nonce", async () => {
-      chain.failNextBroadcast = new ChainError(
+      chain.failNextBroadcast = new RefusedError(
         "The network refused the transaction (insufficient funds for gas).",
       );
       await expect(runner.ctx.pipeline.send(transfer(), utility)).rejects.toMatchObject({
@@ -372,7 +373,7 @@ describe("the pre-flight pipeline", () => {
   describe("review findings", () => {
     const TOKEN: Address = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913";
     const refusal = (): ChainError =>
-      new ChainError("The network refused the transaction (insufficient funds for gas).");
+      new RefusedError("The network refused the transaction (insufficient funds for gas).");
 
     it("R2: a refused transaction cannot be sped up or cancelled", async () => {
       chain.failNextBroadcast = refusal();
@@ -451,7 +452,7 @@ describe("the pre-flight pipeline", () => {
         "The network did not answer while sending the transaction.",
       );
       chain.failBroadcasts.push(
-        new ChainError("The network refused the transaction (nonce too low)."),
+        new RefusedError("The network refused the transaction (nonce too low)."),
       );
       const sending = runner.ctx.pipeline.send(transfer(), utility);
       await vi.waitFor(() => {
@@ -478,6 +479,21 @@ describe("the pre-flight pipeline", () => {
       chain.failReceipts.push(...Array.from({ length: 10 }, () => new ChainError("RPC down.")));
       const { tx } = await runner.ctx.pipeline.send(transfer(), utility);
       expect(tx.state).toBe("confirmed");
+    });
+
+    it("ends the wait, and says why, when the network takes nothing for a minute", async () => {
+      const limit = new ChainError("The network did not confirm that it took it (daily limit).");
+      chain.failBroadcasts.push(...Array.from({ length: 10_000 }, () => limit));
+      let now = Date.now();
+      const clock = vi.spyOn(Date, "now").mockImplementation(() => (now += 10_000));
+      await expect(runner.ctx.pipeline.send(transfer(), utility)).rejects.toMatchObject({
+        message: expect.stringMatching(/daily limit/) as string,
+        outcomeUnknown: true,
+      });
+      clock.mockRestore();
+      const [tx] = runner.ctx.pipeline.store.list().map(evmTx);
+      expect(tx?.state).toBe("signed");
+      expect(runner.ctx.pipeline.store.spendsOf(tx?.id ?? "")).toHaveLength(2);
     });
 
     it("stops waiting after a minute without the RPC, and says the outcome is unknown", async () => {

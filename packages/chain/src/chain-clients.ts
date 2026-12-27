@@ -246,7 +246,8 @@ export class ChainClients {
 
   /** The link to a transaction on the network's explorer, if it has one. */
   explorerTx(key: string, hash: string): string | undefined {
-    const { explorer } = this.config(key);
+    // Not through `config`: a mainnet transaction stays in the history while mainnet is off.
+    const explorer = rpcConfig(key)?.explorer;
     return explorer === undefined ? undefined : `${explorer}/tx/${hash}`;
   }
 

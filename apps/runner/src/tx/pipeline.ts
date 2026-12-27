@@ -17,7 +17,7 @@ import { Patience } from "./patience";
 import type { SpendingLimits } from "./limits";
 import { networkRefusal, onMainnet, type MainnetGate } from "./mainnet-rules";
 import type { NonceManager } from "./nonce-manager";
-import type { CallRequest, Receipt, TxChain } from "./tx-chain";
+import { RefusedError, type CallRequest, type Receipt, type TxChain } from "./tx-chain";
 import {
   evmTx,
   type EvmTxRow,
@@ -195,6 +195,10 @@ function evmRow(row: TxRow | undefined): EvmTxRow | undefined {
 }
 /** Looks in a row that must find the nonce used, and no receipt, before a transaction is replaced. */
 const REPLACED_AFTER_LOOKS = 3;
+/** On mainnet, for at least this long: a provider may list receipts well after the block. */
+const MAINNET_LAG_MS = 30_000;
+/** What a plain transfer of nothing costs. */
+const CANCEL_GAS = 21_000n;
 
 export function sleep(ms: number, signal: AbortSignal | undefined): Promise<void> {
   return new Promise((resolve, reject) => {
@@ -501,7 +505,10 @@ export class TxPipeline {
     // requests over nodes that lag each other, so one look is not proof (a wrong "replaced" could
     // make the user send again).
     let nonceUsed = 0;
+    let usedSince: number | undefined;
     const patience = new Patience();
+    // The same for sending: an RPC that takes nothing for a minute ends the wait, and says why.
+    const sending = new Patience();
     const pause = (): Promise<void> => sleep(this.#o.pollMs ?? 1_000, origin.signal);
     for (;;) {
       const family = store.family(originalId).map(evmTx);
@@ -539,7 +546,9 @@ export class TxPipeline {
       if (used) {
         // Without an answer about the receipts, a used nonce proves nothing: ours may have used it.
         nonceUsed += look === "no answer" ? 0 : 1;
-        if (nonceUsed < REPLACED_AFTER_LOOKS) {
+        usedSince ??= Date.now();
+        const lagging = onMainnet(first.chainKey) && Date.now() - usedSince < MAINNET_LAG_MS;
+        if (nonceUsed < REPLACED_AFTER_LOOKS || lagging) {
           await pause();
           continue;
         }
@@ -552,6 +561,7 @@ export class TxPipeline {
         throw new HiloError("node-failed", reason);
       }
       nonceUsed = 0;
+      usedSince = undefined;
       // Only the newest member is re-sent if the node forgot it: an older one was replaced on
       // purpose (Speed up or Cancel), and sending it again would only compete with its successor.
       const latest = family.filter((tx) => tx.state !== "refused").at(-1);
@@ -563,7 +573,12 @@ export class TxPipeline {
       // Sending the same bytes again is harmless, so no answer counts as "not known".
       if (!(await chain.known(latest.chainKey, latest.hash).catch(() => false))) {
         // A re-send never marks anything refused: the first send may have arrived after all.
-        await this.#broadcast(latest, false).catch(() => undefined);
+        const unsent = await this.#broadcast(latest, false);
+        if (unsent === undefined) {
+          sending.answered();
+        } else {
+          sending.failed(unsent);
+        }
       }
       await pause();
     }
@@ -684,7 +699,9 @@ export class TxPipeline {
     if (maxFeePerGas < maxPriorityFeePerGas) {
       maxFeePerGas = maxPriorityFeePerGas;
     }
-    const gas = cancel ? 21_000n : BigInt(original.fields.gas);
+    const gas = cancel
+      ? await this.#cancelGas(original.chainKey, call)
+      : BigInt(original.fields.gas);
     const dataFee = await chain.dataFee(original.chainKey, {
       chainId,
       to: call.to,
@@ -990,27 +1007,33 @@ export class TxPipeline {
 
   /**
    * Sends signed bytes. Only the first send of a row can find it refused (and free its nonce and
-   * its spends): after a send with no answer, a refusal may only mean it already landed.
+   * its spends): after a send with no answer, a refusal may only mean it already landed. Returns why
+   * nobody knows whether the network took them, if so.
    */
-  async #broadcast(tx: EvmTxRow, first: boolean): Promise<void> {
+  async #broadcast(tx: EvmTxRow, first: boolean): Promise<unknown> {
     try {
       await this.#o.chain.broadcast(tx.chainKey, tx.raw);
       if (tx.state === "signed") {
         this.#setState(tx.id, "broadcast");
       }
     } catch (error) {
-      if (
-        first &&
-        tx.state === "signed" &&
-        error instanceof Error &&
-        error.message.startsWith("The network refused")
-      ) {
+      if (first && tx.state === "signed" && error instanceof RefusedError) {
         // Never accepted by any node, so it can never land: its nonce is free again.
         this.#setState(tx.id, "refused");
         throw new PreflightError("broadcast", "rpc", `${error.message} Nothing was sent.`);
       }
       // Unknown (e.g. the RPC timed out): it may have arrived. Kept as signed; waiting re-sends it.
+      return error;
     }
+    return undefined;
+  }
+
+  /** Sending nothing to yourself costs 21,000 gas, except where data is paid in gas (Arbitrum). */
+  async #cancelGas(chainKey: string, call: CallRequest): Promise<bigint> {
+    const estimate = await this.#o.chain.estimateGas(chainKey, call);
+    return estimate <= CANCEL_GAS
+      ? CANCEL_GAS
+      : (estimate * (100n + gasMarginPct(chainKey))) / 100n;
   }
 
   async #waitConfirmations(chainKey: string, receipt: Receipt, origin: Waiting): Promise<void> {

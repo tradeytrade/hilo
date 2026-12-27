@@ -824,17 +824,19 @@ export class SolanaClients {
 
   /** Explorer link of a transaction. The fork's link opens explorer.solana.com on the local RPC. */
   explorerTx(key: string, signature: string): string {
-    return solanaExplorerUrl(this.config(key), "tx", signature, this.#publicUrl(key));
+    return this.#explorer(key, "tx", signature);
   }
 
   explorerAddress(key: string, owner: string): string {
-    return solanaExplorerUrl(this.config(key), "address", owner, this.#publicUrl(key));
+    return this.#explorer(key, "address", owner);
   }
 
   /** The fork's RPC URL is local and safe to put in a link; devnet's is never used in one. */
-  #publicUrl(key: string): string {
-    const config = this.config(key);
-    return config.explorerCluster === "custom" ? this.#url(config) : "";
+  #explorer(key: string, kind: "tx" | "address", id: string): string {
+    // Not only through `config`: a mainnet transaction stays in the history while mainnet is off.
+    const config = solanaRpcConfig(key) ?? this.config(key);
+    const url = config.explorerCluster === "custom" ? this.#url(config) : "";
+    return solanaExplorerUrl(config, kind, id, url);
   }
 
   /**

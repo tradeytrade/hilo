@@ -1,13 +1,14 @@
-import { ChainClients } from "@hilo/chain";
+import { ChainClients, ChainError } from "@hilo/chain";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterEach, describe, expect, it } from "vitest";
-import { ViemTxChain } from "./tx-chain";
+import { RefusedError, ViemTxChain } from "./tx-chain";
+
+type Answer =
+  "bad gateway" | { readonly message: string; readonly code?: number; readonly status?: number };
 
 /** A node that serves chain 31337 and answers eth_sendRawTransaction the way it is told to. */
-async function fakeNode(
-  send: "refuse" | "known" | "http-error",
-): Promise<{ server: Server; url: string }> {
+async function fakeNode(send: Answer): Promise<{ server: Server; url: string }> {
   const server = createServer((request, response) => {
     let body = "";
     request.on("data", (chunk: Buffer) => (body += chunk.toString()));
@@ -19,13 +20,12 @@ async function fakeNode(
       };
       if (method === "eth_chainId") {
         reply({ result: "0x7a69" });
-      } else if (send === "http-error") {
+      } else if (send === "bad gateway") {
         response.statusCode = 502;
         response.end("Bad gateway");
-      } else if (send === "known") {
-        reply({ error: { code: -32000, message: "already known" } });
       } else {
-        reply({ error: { code: -32000, message: "nonce too low" } });
+        response.statusCode = send.status ?? 200;
+        reply({ error: { code: send.code ?? -32000, message: send.message } });
       }
     });
   });
@@ -43,31 +43,45 @@ describe("sending raw transactions", () => {
   const RAW =
     "0x02f86c827a6980843b9aca00850165a0bc0082520894000000000000000000000000000000000000dead8080c080a0aa";
 
-  async function chainWith(send: "refuse" | "known" | "http-error"): Promise<ViemTxChain> {
+  async function chainWith(send: Answer): Promise<ViemTxChain> {
     const node = await fakeNode(send);
     server = node.server;
     return new ViemTxChain(new ChainClients({ HILO_FORK_RPC_URL: node.url }));
   }
 
-  it("reports the node's refusal, with its reason and without the URL", async () => {
-    const chain = await chainWith("refuse");
+  it.each([
+    "insufficient funds for gas * price + value",
+    "replacement transaction underpriced",
+    "intrinsic gas too low",
+    "max fee per gas less than block base fee: address 0x0, maxFeePerGas: 1, baseFee: 2",
+    "exceeds block gas limit",
+  ])("reports the node's refusal, with its reason and without the URL: %s", async (message) => {
+    const chain = await chainWith({ message });
     const error = await chain.broadcast("anvil-base-fork", RAW).catch((caught: unknown) => caught);
-    expect(error).toBeInstanceOf(Error);
-    expect((error as Error).message).toMatch(
-      /^The network refused the transaction \(.*nonce too low.*\)\.$/,
-    );
+    expect(error).toBeInstanceOf(RefusedError);
+    expect((error as Error).message).toBe(`The network refused the transaction (${message}).`);
     expect((error as Error).message).not.toContain("127.0.0.1");
   });
 
   it("treats bytes the node already has as sent", async () => {
-    const chain = await chainWith("known");
+    const chain = await chainWith({ message: "already known" });
     await expect(chain.broadcast("anvil-base-fork", RAW)).resolves.toBeUndefined();
   });
 
-  it("does not call a missing answer a refusal: the bytes may have arrived", async () => {
-    const chain = await chainWith("http-error");
-    await expect(chain.broadcast("anvil-base-fork", RAW)).rejects.toThrow(
-      /^The network did not answer while sending the transaction\.$/,
-    );
+  // Taken for a refusal, any of these could end in a second transaction beside the first.
+  it.each<Answer>([
+    "bad gateway",
+    { message: "upstream timed out", status: 504 },
+    { message: "context deadline exceeded" },
+    { message: "Internal error", code: -32603 },
+    { message: "txpool is full" },
+    { message: "nonce too low" },
+    { message: "daily request limit exceeded", code: -32005 },
+  ])("does not call an unclear answer a refusal: the bytes may have arrived (%o)", async (send) => {
+    const chain = await chainWith(send);
+    const error = await chain.broadcast("anvil-base-fork", RAW).catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(ChainError);
+    expect(error).not.toBeInstanceOf(RefusedError);
+    expect((error as Error).message).toMatch(/^The network did not confirm that it took/);
   });
 });
