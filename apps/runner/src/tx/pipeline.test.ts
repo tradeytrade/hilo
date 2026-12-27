@@ -464,6 +464,35 @@ describe("the pre-flight pipeline", () => {
       expect((await sending).tx.state).toBe("confirmed");
     });
 
+    it("goes on waiting through a short RPC failure, and still sends what was not sent", async () => {
+      // The first send gets no answer, and neither do the next looks at its receipt.
+      chain.failNextBroadcast = new ChainError("The network did not answer.");
+      chain.failReceipts.push(...Array.from({ length: 3 }, () => new ChainError("RPC down.")));
+      const { tx } = await runner.ctx.pipeline.send(transfer(), utility);
+      expect(tx.state).toBe("confirmed");
+      expect(chain.sent).toEqual([tx.raw]);
+      expect(asked).toHaveLength(1);
+    });
+
+    it("does not take a used nonce for a replacement while receipts cannot be read", async () => {
+      chain.failReceipts.push(...Array.from({ length: 10 }, () => new ChainError("RPC down.")));
+      const { tx } = await runner.ctx.pipeline.send(transfer(), utility);
+      expect(tx.state).toBe("confirmed");
+    });
+
+    it("stops waiting after a minute without the RPC, and says the outcome is unknown", async () => {
+      const down = new ChainError("RPC down.");
+      chain.failReceipts.push(...Array.from({ length: 10_000 }, () => down));
+      let now = Date.now();
+      const clock = vi.spyOn(Date, "now").mockImplementation(() => (now += 10_000));
+      await expect(runner.ctx.pipeline.send(transfer(), utility)).rejects.toMatchObject({
+        message: "RPC down.",
+        outcomeUnknown: true,
+      });
+      clock.mockRestore();
+      expect(runner.ctx.pipeline.store.list().map(evmTx)[0]?.state).toBe("broadcast");
+    });
+
     it("R12: a step whose first send was refused signs again when resumed", async () => {
       const step = { runId: "run-9", stepKey: "send", seq: 0, confirmations: 1 };
       chain.failNextBroadcast = refusal();

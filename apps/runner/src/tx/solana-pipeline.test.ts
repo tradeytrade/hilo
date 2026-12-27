@@ -261,6 +261,21 @@ describe("the Solana pipeline", () => {
       expect(rows()).toHaveLength(1);
     });
 
+    it("goes on waiting through a short RPC failure", async () => {
+      let failures = 3;
+      chain.statusOf = () => {
+        if (failures > 0) {
+          failures -= 1;
+          throw new ChainError("RPC down.");
+        }
+        return { commitment: "confirmed", failure: undefined };
+      };
+      const { tx } = await send();
+      expect(tx.state).toBe("confirmed");
+      expect(failures).toBe(0);
+      expect(rows()).toHaveLength(1);
+    });
+
     it("treats a refused first send as never sent", async () => {
       chain.failBroadcasts.push(new SolanaRefusedError("The network refused the transaction."));
       await expect(send()).rejects.toMatchObject({ stage: "broadcast" });

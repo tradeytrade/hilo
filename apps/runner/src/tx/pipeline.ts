@@ -13,6 +13,7 @@ import { isAddress, keccak256, maxUint256, type Address, type Hex } from "viem";
 import type { Vaults } from "../keystore/vaults";
 import { digestOf, type ApprovedFields, type Authorization } from "./authorization";
 import type { ConfirmationBroker } from "./confirmations";
+import { Patience } from "./patience";
 import type { SpendingLimits } from "./limits";
 import { networkRefusal, onMainnet, type MainnetGate } from "./mainnet-rules";
 import type { NonceManager } from "./nonce-manager";
@@ -179,6 +180,12 @@ export async function keepingOutcome<T>(waiting: Promise<T>): Promise<T> {
       { cause: error, outcomeUnknown: true },
     );
   }
+}
+
+/** A transaction of a family (the original, or one that replaced it) that is in a block. */
+interface Landed {
+  readonly tx: EvmTxRow;
+  readonly receipt: Receipt;
 }
 
 const UNLIMITED = maxUint256 / 2n;
@@ -494,6 +501,8 @@ export class TxPipeline {
     // requests over nodes that lag each other, so one look is not proof (a wrong "replaced" could
     // make the user send again).
     let nonceUsed = 0;
+    const patience = new Patience();
+    const pause = (): Promise<void> => sleep(this.#o.pollMs ?? 1_000, origin.signal);
     for (;;) {
       const family = store.family(originalId).map(evmTx);
       const first = family[0];
@@ -501,15 +510,37 @@ export class TxPipeline {
         throw new Error("Empty transaction family.");
       }
       // Every member is looked up, even one the node once refused: bytes that exist can land.
-      const landed = await this.#findReceipt(family);
+      let look: { readonly landed: Landed | undefined } | "no answer";
+      let used: boolean;
+      try {
+        look = await this.#findReceipt(family).then(
+          (landed) => ({ landed }),
+          (error: unknown) => {
+            // Some RPCs answer with an error for a transaction they never saw. It may still have
+            // to be sent, so the nonce is looked up all the same.
+            patience.failed(error);
+            return "no answer" as const;
+          },
+        );
+        used = (await chain.minedNonce(first.chainKey, first.from)) > first.nonce;
+      } catch (error) {
+        patience.failed(error);
+        await pause();
+        continue;
+      }
+      const landed = look === "no answer" ? undefined : look.landed;
+      if (look !== "no answer") {
+        patience.answered();
+      }
       if (landed !== undefined) {
         await this.#waitConfirmations(landed.tx.chainKey, landed.receipt, origin);
         return this.#landed(family, landed.tx, landed.receipt, origin);
       }
-      if ((await chain.minedNonce(first.chainKey, first.from)) > first.nonce) {
-        nonceUsed += 1;
+      if (used) {
+        // Without an answer about the receipts, a used nonce proves nothing: ours may have used it.
+        nonceUsed += look === "no answer" ? 0 : 1;
         if (nonceUsed < REPLACED_AFTER_LOOKS) {
-          await sleep(this.#o.pollMs ?? 1_000, origin.signal);
+          await pause();
           continue;
         }
         for (const tx of family) {
@@ -529,17 +560,16 @@ export class TxPipeline {
         origin.report?.failed(first, reason);
         throw new PreflightError("broadcast", "rpc", `${reason} Check the wallet and try again.`);
       }
-      if (!(await chain.known(latest.chainKey, latest.hash))) {
+      // Sending the same bytes again is harmless, so no answer counts as "not known".
+      if (!(await chain.known(latest.chainKey, latest.hash).catch(() => false))) {
         // A re-send never marks anything refused: the first send may have arrived after all.
         await this.#broadcast(latest, false).catch(() => undefined);
       }
-      await sleep(this.#o.pollMs ?? 1_000, origin.signal);
+      await pause();
     }
   }
 
-  async #findReceipt(
-    family: readonly EvmTxRow[],
-  ): Promise<{ tx: EvmTxRow; receipt: Receipt } | undefined> {
+  async #findReceipt(family: readonly EvmTxRow[]): Promise<Landed | undefined> {
     for (const tx of family) {
       const receipt = await this.#o.chain.receipt(tx.chainKey, tx.hash);
       if (receipt !== undefined) {
@@ -985,7 +1015,16 @@ export class TxPipeline {
 
   async #waitConfirmations(chainKey: string, receipt: Receipt, origin: Waiting): Promise<void> {
     const wanted = receipt.blockNumber + BigInt(Math.max(origin.confirmations, 1)) - 1n;
-    while ((await this.#o.chain.blockNumber(chainKey)) < wanted) {
+    const patience = new Patience();
+    for (;;) {
+      try {
+        if ((await this.#o.chain.blockNumber(chainKey)) >= wanted) {
+          return;
+        }
+        patience.answered();
+      } catch (error) {
+        patience.failed(error);
+      }
       await sleep(this.#o.pollMs ?? 1_000, origin.signal);
     }
   }
