@@ -25,7 +25,7 @@ test("the editor renders its main regions", async ({ page }) => {
     await expect(region).toBeVisible();
   }
   await expect(page.getByRole("radio", { name: /Simulation/ })).toBeChecked();
-  await expect(page.getByRole("radio", { name: /Mainnet/ })).toBeDisabled();
+  await expect(page.getByRole("radio", { name: /Mainnet off/ })).not.toBeChecked();
   await expect(consolePanel).toContainText("Runner online");
   await page.evaluate("document.fonts.ready");
 

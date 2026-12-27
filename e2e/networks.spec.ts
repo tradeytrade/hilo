@@ -121,8 +121,11 @@ test("the mode names the network, marks stopped forks and blocks what cannot run
   await banner.getByRole("button", { name: /^Network: / }).click();
   await page.getByRole("menuitemradio", { name: "BNB Chain Testnet" }).click();
   for (const [width, height] of [
+    [1510, 800],
     [1440, 800],
+    [1410, 800],
     [1280, 720],
+    [1310, 720],
     [1024, 640],
   ] as const) {
     await page.setViewportSize({ width, height });

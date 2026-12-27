@@ -175,7 +175,7 @@ export function TopBar({ mainnetEnabled, onRun, onStop }: TopBarProps): ReactEle
         className={clsx(
           "text-xs whitespace-nowrap",
           // A small window has no room for good news, but always shows a failure.
-          saveState === "failed" ? "text-danger" : "text-muted max-[1400px]:sr-only",
+          saveState === "failed" ? "text-danger" : "text-muted max-[1500px]:sr-only",
         )}
       >
         {SAVE_TEXT[saveState]}
@@ -183,7 +183,7 @@ export function TopBar({ mainnetEnabled, onRun, onStop }: TopBarProps): ReactEle
       </span>
       <Button title="Save (Ctrl+S)" onClick={() => void saveNow()}>
         <Save className="size-3.5" aria-hidden="true" />
-        <span className="max-[1350px]:sr-only">Save</span>
+        <span className="max-[1400px]:sr-only">Save</span>
       </Button>
       <Button
         variant="primary"
@@ -203,7 +203,7 @@ export function TopBar({ mainnetEnabled, onRun, onStop }: TopBarProps): ReactEle
           <span className="max-[1000px]:sr-only">{place.action}</span>
         ) : (
           <span>
-            Run<span className="max-[1200px]:sr-only">{place.action.slice("Run".length)}</span>
+            Run<span className="max-[1300px]:sr-only">{place.action.slice("Run".length)}</span>
           </span>
         )}
       </Button>
@@ -213,7 +213,7 @@ export function TopBar({ mainnetEnabled, onRun, onStop }: TopBarProps): ReactEle
         onClick={onStop}
       >
         <Square className="size-3.5" aria-hidden="true" />
-        <span className="max-[1350px]:sr-only">Stop</span>
+        <span className="max-[1400px]:sr-only">Stop</span>
       </Button>
       <KillSwitch />
       <Button

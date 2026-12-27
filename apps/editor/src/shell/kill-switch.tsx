@@ -44,7 +44,7 @@ export function KillSwitch(): ReactElement | null {
       }}
     >
       <OctagonX className="size-3.5" aria-hidden="true" />
-      <span className="max-[1200px]:sr-only">Kill switch</span>
+      <span className="max-[1300px]:sr-only">Kill switch</span>
     </Button>
   );
 }
