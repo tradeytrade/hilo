@@ -241,7 +241,10 @@ export interface Confirmations {
 }
 
 /** Answers the runner's confirmations as a user would, with the vault password for step-up. */
-export function answerConfirmations(runner: TestRunner): Confirmations {
+export function answerConfirmations(
+  runner: TestRunner,
+  password: string = TEST_PASSWORD,
+): Confirmations {
   const state: Confirmations = { asked: [], answer: "approve" };
   runner.ctx.hub.add({
     send: (data) => {
@@ -262,7 +265,7 @@ export function answerConfirmations(runner: TestRunner): Confirmations {
         .decide(request.id, {
           approve: state.answer === "approve",
           digest: request.digest,
-          password: TEST_PASSWORD,
+          password,
         })
         .catch(() => undefined);
     },
