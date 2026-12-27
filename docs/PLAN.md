@@ -8,41 +8,35 @@ Commits are small and use Conventional Commits.
 
 Read this first in a new session; it is meant to be enough without any earlier chat.
 
-| Milestone               | State | Finished        |
-| ----------------------- | ----- | --------------- |
-| M1 Foundation           | Done  | 2026-12-02      |
-| M2 Graph + Engine       | Done  | 2026-12-02      |
-| M3 Editor               | Done  | 2026-12-02      |
-| M4 Runner + Keystore    | Done  | 2026-12-05      |
-| M5 On-chain actions     | Done  | 2026-12-06      |
-| M6 Safety + Scheduling  | Done  | 2026-12-07      |
-| M7 Phase A: Solana      | Done  | 2026-12-19      |
-| M7 Phase B: tokens      | Done  | 2026-12-20      |
-| M8 Part 1: networks     | Done  | 2026-12-21      |
-| Removing wallets        | Done  | 2026-12-21      |
-| Solana speed            | Done  | 2026-12-21      |
-| M8 Part 2, Track 1      | Done  | 2026-12-22      |
-| Track 2 A: vault reset  | Done  | 2026-12-22      |
-| Track 2 B: mainnet      | Done  | 2026-12-27      |
-| M8 Part 2, Track 3      | Done  | 2026-12-27      |
-| Track 2 C: auto-signing | Next  | ADR-0028        |
-| Track 2: review         | Then  | unlocks sending |
+| Milestone               | State | Finished   |
+| ----------------------- | ----- | ---------- |
+| M1 Foundation           | Done  | 2026-12-02 |
+| M2 Graph + Engine       | Done  | 2026-12-02 |
+| M3 Editor               | Done  | 2026-12-02 |
+| M4 Runner + Keystore    | Done  | 2026-12-05 |
+| M5 On-chain actions     | Done  | 2026-12-06 |
+| M6 Safety + Scheduling  | Done  | 2026-12-07 |
+| M7 Phase A: Solana      | Done  | 2026-12-19 |
+| M7 Phase B: tokens      | Done  | 2026-12-20 |
+| M8 Part 1: networks     | Done  | 2026-12-21 |
+| Removing wallets        | Done  | 2026-12-21 |
+| Solana speed            | Done  | 2026-12-21 |
+| M8 Part 2, Track 1      | Done  | 2026-12-22 |
+| Track 2 A: vault reset  | Done  | 2026-12-22 |
+| Track 2 B: mainnet      | Done  | 2026-12-27 |
+| M8 Part 2, Track 3      | Done  | 2026-12-27 |
+| Mainnet sending         | Done  | 2026-12-27 |
+| Track 2 C: auto-signing | Next  | ADR-0028   |
 
 **This repository** became public on 2026-12-27 and starts with one commit. The work before that was done
 in a private repository, so older pull requests and commits are not here.
 
-**Next:** Part C (auto-signing rules, Review and resume), then one
-independent review of Parts B and C with its fixes. **Sending
-on mainnet stays locked in the code** (`apps/runner/src/tx/mainnet-lock.ts`) until that review is
-done; only its PR unlocks it. The design is ADR-0028, approved 2026-12-22.
+**Next:** Part C (auto-signing rules, Review and resume) in its own PR, with caps that are suggested and
+can be removed (ADR-0028, amendment), and its own short review.
 
-**Before sending is unlocked** (the owner, 2026-12-27): the review's PR runs the full mainnet path
-on a local fork of **each** mainnet, with throwaway wallets: limits, the password threshold, the typed
-network name, simulation, confirmation and receipt. Until now those rules are tested on fake chains
-only. That PR also lists what a fork cannot prove. To design with it: this path needs forks that
-answer with the real chain ID, which ADR-0010 refuses because their signatures are valid on the real
-network. So: test-only code, new random wallets that never hold anything, and no route from the test
-to a real RPC for sending.
+**Mainnet sending was unlocked on 2026-12-27,** before Part C, by the owner's decision: on in Settings, one
+dialog per send, a limits preset. The send path runs on a local fork of every mainnet in CI, and
+`docs/reviews/m8-mainnet-review.md` says what was found and what forks cannot prove.
 
 **How work is done** (the owner's standing rules):
 
@@ -397,7 +391,7 @@ does the first one, with our steps.
   own vault on 2026-12-22.
 - **Parts B and C (ADR-0028, accepted 2026-12-22):** `m8/mainnet` (steps 1 to 4), then
   `m8/auto-signing` (step 5), then the review (step 6): one PR at a time, each from an updated `main`.
-  A constant in the code refuses every mainnet signature until step 6 is finished.
+  Step 6 came before step 5 for sending: a constant refused every mainnet signature until then.
   1. **B1 mainnet vault:** `keystore.main.json` (`kind: "mainnet"`), create, back up, unlock,
      restore; the `vault` column on wallets; the keystore and the pipeline both refuse a wallet of
      the other vault; the reset of Part A narrowed to development records. Nothing on mainnet can be
@@ -425,8 +419,7 @@ does the first one, with our steps.
      and a key, and something public that can't be taken back). Refuse a loopback URI on mainnet.
   2. **Current program interfaces.** pump.fun and Meteora change often: refresh the IDL fixtures,
      run the fork tests against that day's mainnet state, and check the programs on startup.
-  3. **A dialog for something permanent:** the network name typed for every launch (not once per
-     session), and what can't be changed afterwards (supply, authorities, name) in words.
+  3. **A dialog for something permanent:** what can't be changed afterwards (supply, authorities, name) in words.
   4. **Real costs:** rent, launchpad fees and the creator buy counted toward the mainnet limits, and
      a Meteora configuration account shown as its own cost.
   5. **Direct launchpad and PumpSwap trades:** tighter slippage and a protected sender, since these

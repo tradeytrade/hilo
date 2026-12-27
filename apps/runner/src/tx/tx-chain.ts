@@ -7,7 +7,7 @@ import {
   type DataFeeRequest,
 } from "@hilo/chain";
 import { keccak256, type Address, type Hex } from "viem";
-import { assertMaySendOn } from "./mainnet-lock";
+import { assertKnownNetwork } from "./known-network";
 
 /** A node looked at the bytes and turned them down, so this send passed nothing on. */
 export class RefusedError extends ChainError {}
@@ -159,7 +159,7 @@ export class ViemTxChain implements TxChain {
   }
 
   async broadcast(chainKey: string, raw: Hex): Promise<void> {
-    assertMaySendOn(chainKey);
+    assertKnownNetwork(chainKey);
     const { client, hidden } = await this.chains.sender(chainKey);
     try {
       if (hidden) {

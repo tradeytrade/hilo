@@ -1,6 +1,5 @@
 import { MAINNET_OFF } from "@hilo/chain";
 import { findChain, type ChainInfo } from "@hilo/graph";
-import { MAINNET_LOCKED_MESSAGE, mainnetSendingLocked } from "./mainnet-lock";
 
 export interface MainnetGate {
   /** Whether mainnet is on now. Forks and testnets may always be written to. */
@@ -17,10 +16,7 @@ export function networkRefusal(chain: ChainInfo, gate: MainnetGate): string | un
   if (chain.network !== "mainnet") {
     return undefined;
   }
-  if (!gate.mainnetIsOn()) {
-    return MAINNET_OFF;
-  }
-  return mainnetSendingLocked() ? MAINNET_LOCKED_MESSAGE : gate.writeProblem?.(chain.key);
+  return gate.mainnetIsOn() ? gate.writeProblem?.(chain.key) : MAINNET_OFF;
 }
 
 export function onMainnet(chainKey: string): boolean {

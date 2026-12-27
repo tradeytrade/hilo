@@ -25,7 +25,7 @@ import {
   consumeSolanaAuthorization,
   type Authorization,
 } from "../tx/authorization";
-import { assertMaySendOn } from "../tx/mainnet-lock";
+import { assertKnownNetwork } from "../tx/known-network";
 import { inspectMessage, solanaApprovalDigest } from "../tx/solana-message";
 import { HdWallets } from "./derivation";
 import { ed25519PublicKey, ed25519SignWithKey } from "./sign-solana";
@@ -718,7 +718,7 @@ export class Keystore {
         `Refusing to sign: the ${this.kind} vault does not sign for this network.`,
       );
     }
-    assertMaySendOn(idOrKey);
+    assertKnownNetwork(idOrKey);
   }
 
   /** A new password must be strong, and not the other vault's: one leak never opens both. */

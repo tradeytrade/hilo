@@ -111,10 +111,10 @@ test("mainnet: its own vault, marked everywhere, and nothing is sent", async ({ 
   await transfer.getByRole("textbox", { name: "Amount" }).fill("0.001");
   await transfer.getByRole("textbox", { name: "Amount" }).press("Enter");
 
-  // The run starts, says where it is on every line, and stops at the lock.
+  // The run starts, says where it is on every line, and stops: its RPC leads nowhere.
   await page.getByRole("button", { name: "Run on Base mainnet" }).click();
   await expect(editor.console).toContainText("[Base · MAINNET]");
-  await expect(editor.console).toContainText(/still locked/);
+  await expect(editor.console).toContainText(/Cannot reach the RPC for Base/);
   await inspector.getByRole("tab", { name: "History" }).click();
   await expect(inspector.getByRole("list", { name: "Runs" })).toContainText("Base · MAINNET");
   await expect(inspector.getByRole("region", { name: "Transactions" })).toHaveCount(0);

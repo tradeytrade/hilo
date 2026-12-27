@@ -28,16 +28,8 @@ import {
   type SolanaScriptWallet,
 } from "../testing/solana-harness";
 import type { LimitPreset } from "./mainnet-limits";
-import type * as Lock from "./mainnet-lock";
 import { KitSolanaTxChain, type SolanaTxChain } from "./solana-tx-chain";
 import { solanaTx } from "./tx-store";
-
-/** Opens the lock in this process only. Everything here is sent to Surfpool on 127.0.0.1. */
-vi.mock("./mainnet-lock", async (original) => ({
-  ...(await original<typeof Lock>()),
-  mainnetSendingLocked: () => false,
-  assertMaySendOn: () => undefined,
-}));
 
 /**
  * Surfpool gives blockhashes of its own, which Hilo rightly refuses on mainnet. Here they are the
@@ -48,6 +40,9 @@ vi.mock("../../../../packages/chain/src/solana/solana-rpc-config", async (origin
   isSafeBlockhash: (_config: SolanaRpcConfig, blockhash: string) =>
     blockhash.startsWith(SURFPOOL_BLOCKHASH_PREFIX),
 }));
+
+/** Raydium CLMM's small pools move within seconds, so a fork's copy disagrees with the quote. */
+const STEADY_VENUES = FORK_VENUES.filter((venue) => venue !== "Raydium CLMM");
 
 const SOL = nativeToken("solana");
 const ok = { status: "succeeded", message: undefined };
@@ -69,7 +64,7 @@ describe.skipIf(findSurfpool() === undefined || FORK_URL === undefined)(
       const real = globalThis.fetch;
       vi.stubGlobal("fetch", (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
         if (input instanceof URL && input.pathname.endsWith("/build")) {
-          input.searchParams.set("dexes", FORK_VENUES.join(","));
+          input.searchParams.set("dexes", STEADY_VENUES.join(","));
         }
         return real(input, init);
       });

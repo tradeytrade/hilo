@@ -1,9 +1,25 @@
 # 0028. Mainnet, a separate mainnet vault, and auto-signing policies
 
-- Status: **Accepted** (approved by the owner on 2026-12-22). Sending on mainnet stays locked in the code until the independent review of Parts B and C is finished
+- Status: **Accepted** (approved by the owner on 2026-12-22, amended on 2026-12-27). Sending on mainnet is available and experimental
 - Date: 2026-12-22
 - Amends: 0007, 0017, 0019 (grants become one kind of policy and may last 30 days), 0022 §7, 0023 §10, 0025
 - Covers: Track 2, Parts B and C (`docs/PLAN.md`)
+
+## Amendment (the owner, 2026-12-27)
+
+Hilo is an open-source tool and people are responsible for what they do with it, so friction is kept low.
+Where the text below says otherwise, this section wins:
+
+1. **Mainnet is turned on in Settings,** not with `HILO_ENABLE_MAINNET`, which is ignored now. A short notice shows the first time only. Turning it off locks the mainnet vault, and is refused while a mainnet run is going.
+2. **One dialog per send, the same as on a testnet.** The typed network name, the typed "allow" for slippage and the typed phrase that created the vault are gone. The dialog still shows the slippage, and names the network in red.
+3. **The mainnet vault is created with a limits preset,** which its password can change later:
+   - _Careful_: the table in B4.
+   - _Normal_: ten times Careful's limits, and one click is enough up to the limit per transaction. That is 0.1 ETH a transaction and 0.5 ETH in 24 hours (about $150 and $700), and the same scale for the other coins.
+   - _No limits_: a click confirms any amount of any token, and nothing asks for the password. Limits set by hand afterwards still count.
+   - Choosing a preset replaces the limits set for single coins and tokens on mainnet.
+4. **What stays:** the red color and network names, the separate vault, simulation before signing, exact approvals, a provider RPC per network, and what B5 turns off.
+5. **Auto-signing caps (Part C)** follow the same idea: suggested by default, and the user can remove them.
+6. **Sending was unlocked before Part C,** after the whole send path ran on a local fork of every mainnet and a short independent review of that path ([report](../reviews/m8-mainnet-review.md), which also lists what forks cannot prove). Part C gets its own review.
 
 ## Context
 
@@ -36,7 +52,7 @@ Three invariants hold throughout:
 
 - **A second file, `keystore.main.json`.** It uses the same format as the development vault (ADR-0017): AES-256-GCM, scrypt, and `kind: "mainnet"` authenticated as additional data. A file renamed from one kind to the other fails to decrypt.
 - **Its own 24 words, its own backup check, and its own password.** At creation the runner refuses a password that also opens the development vault, so one leaked password can't open both.
-- **When it can be created:** only when `HILO_ENABLE_MAINNET=true` _and_ the owner chooses "Set up mainnet" in Wallets and types `create mainnet vault`. Without the flag the file is never read, and its routes answer 404.
+- **When it can be created:** only while mainnet is on in Settings, from Wallets, with a limits preset. While mainnet is off the file is never read, and its routes answer 404.
 - **Auto-lock:** 5 minutes, versus 15 for the development vault. A manual lock and a restart lock both vaults.
 - **The kill switch** works as today, for both vaults: it stops every run, refuses every signature and pauses all auto-signing until a vault password resets it. It doesn't lock the vaults, because nothing can sign while it is on.
 - **Wallets carry their vault.** The `wallets` table gets a `vault` column (`development` | `mainnet`), with indexes counted per vault and family.
@@ -73,7 +89,7 @@ Mainnet must never be confused with a test network:
 - **Every place that names a network names mainnet in red:**
   - the mode button and the network picker;
   - every console line (`[Base · MAINNET]`);
-  - every confirmation dialog, whose title becomes "Mainnet: Swap 0.01 ETH for USDC" under a red header bar;
+  - every confirmation dialog, under a red header bar with the network ("Base · MAINNET");
   - every History entry and every schedule card.
 - **The Wallets tab keeps the two vaults apart:** "Development (forks and testnets)" and "Mainnet". Mainnet wallets are listed only under Mainnet, and block pickers in Mainnet mode offer only mainnet wallets. A script never mixes vaults; mixing is a validation error, like mixing families.
 
@@ -81,15 +97,14 @@ Mainnet must never be confused with a test network:
 
 | Setting                | Development                                             | Mainnet (default)                                                                  |
 | ---------------------- | ------------------------------------------------------- | ---------------------------------------------------------------------------------- |
-| Spending limits        | 1 ETH per transaction, 5 ETH per 24 h (scaled per coin) | See the table below                                                                |
-| Tokens without a limit | Password                                                | Password, always                                                                   |
+| Spending limits        | 1 ETH per transaction, 5 ETH per 24 h (scaled per coin) | The preset: Careful (the table below), Normal or No limits                         |
+| Tokens without a limit | Password                                                | Password, always (never with No limits)                                            |
 | Password (step-up)     | Above a limit                                           | Every send above the password threshold (table below), and above any limit         |
-| Typed confirmation     | —                                                       | The first mainnet send of each tab session: type the network's name ("base")       |
 | Simulation             | Required                                                | Required; also **repeated right before signing** (closes M5 review R11 on mainnet) |
-| Slippage               | Script value                                            | Script value, capped at 3 %; above that the dialog asks for a typed "allow"        |
+| Slippage               | Script value                                            | Script value, shown in the dialog                                                  |
 | Unlimited approvals    | Refused                                                 | Refused                                                                            |
 
-#### Default mainnet limits per network
+#### Careful: the default mainnet limits per network
 
 | Network   | Password above | Limit per transaction | Limit per 24 h |
 | --------- | -------------- | --------------------- | -------------- |
@@ -133,7 +148,7 @@ Same model as ADR-0019, with these differences. They arrive with Part C, because
 
 - **Expiry:** 12 h by default, **30 days at most**. The form offers 12 h, 24 h, 7 days and 30 days, and says how many runs each covers: "30 days covers 4 runs, the last on Mon 18 Jan". It warns when the choice covers none or only one.
 - **Amounts:** per transaction, never above the network's limit; and in total for the whole life of the grant. A grant above the limit is refused when you create it, with the limit named, instead of failing at its first run.
-- **Creating or renewing** one needs the **mainnet** password and the typed network name. **Resuming** one after a restart needs the password only (C4).
+- **Creating, renewing or resuming** one needs the **mainnet** password (C4).
 - **Telegram:** each scheduled mainnet transaction is reported when Telegram is set up. If it isn't, the schedule card says that no notification will be sent.
 
 The 30-day maximum also applies to grants on forks and testnets (7 days today).
@@ -185,16 +200,16 @@ The form says which one a rule is and, when it isn't narrow, what to change to m
 ### C2. "Auto-approve everything"
 
 - A preset rule with every field set to "any", **off by default**.
-- On mainnet it has a required daily cap in dollars (below). Other caps are optional (per transaction, per 24 h, per token). It has an expiry: 24 h by default, **7 days at most** on every network.
+- On mainnet it suggests a daily cap in dollars (below), which the user can remove. Other caps are optional (per transaction, per 24 h, per token). It has an expiry: 24 h by default, **7 days at most** on every network.
 - **Spending limits still apply**, unless you turn on the override: a send above a limit, or of a token without one, still asks for the password (or is refused when nobody is there).
 - Enabling it on test networks takes the development password.
-- Enabling it on **mainnet** takes the mainnet password and the typed phrase `auto-approve everything on mainnet`. It expires on its own.
+- Enabling it on **mainnet** takes the mainnet password. It expires on its own.
 
 #### The daily cap in dollars (mainnet)
 
-The network limits count per wallet and per network, so they multiply: ten wallets on seven networks could spend seventy times the amount for one. So on mainnet this preset also has **one cap for everything it signs in any 24 hours, across all wallets and networks, in US dollars**.
+The network limits count per wallet and per network, so they multiply: ten wallets on seven networks could spend seventy times the amount for one. So on mainnet this preset also suggests **one cap for everything it signs in any 24 hours, across all wallets and networks, in US dollars**.
 
-- **Required.** Prefilled at **$100**; the owner can change it, with the mainnet password. It can't be left empty.
+- **Suggested, not required.** Prefilled at **$100**; the user can change or remove it, with the mainnet password.
 - **What counts:** the value of everything that leaves a wallet, network fees (at their worst case) and account rent included. What a swap brings back is not subtracted.
 - **When:** at signing, in one step with the check, so two sends at the same moment can't both use the last dollars. A transaction that then fails still counts.
 - **It can't be reset** by turning the preset off and on, by renewing it, by pausing, or by a restart: it counts what was auto-signed under it in the last 24 hours, from the ledger, whichever time it was turned on.
@@ -209,7 +224,7 @@ How a transaction gets its value:
 | Another token on Solana                  | Jupiter's price, which leaves out tokens without a reliable one                                                           |
 | Another token on an EVM network          | Unknown                                                                                                                   |
 
-- **No value, no auto-signing.** If a price can't be read, is older than its feed allows, or the token's value is unknown, the preset doesn't sign: the usual dialog asks, and says which price is missing. A run with nobody there is refused instead, as always.
+- **With the cap on: no value, no auto-signing.** If a price can't be read, is older than its feed allows, or the token's value is unknown, the preset doesn't sign: the usual dialog asks, and says which price is missing. A run with nobody there is refused instead, as always.
 - Rounding is always up. Prices are exact decimals, never floats (ADR-0006).
 - A price is used for this cap only. It can stop an automatic signature, never allow one that another limit refuses.
 - Feed addresses come from Chainlink's official pages, are recorded with their source, and are checked on chain before use, like every contract.
@@ -223,7 +238,6 @@ The order: validate → simulate (**must succeed**) → spending limits (unless 
 - The authorization is still bound to the digest of the exact transaction (ADR-0019), and the rule's budget is charged under the wallet's nonce lock, as grants are.
 - **A matching rule or grant replaces the password threshold** (B4), because you already gave the password for it when you created it. Otherwise a weekly buy of 0.005 ETH would be refused: it is above the 0.002 ETH threshold, and nobody is there to type.
 - **It doesn't replace the spending limits.** A request above a limit gets the dialog with the password, unless the rule overrides limits.
-- The typed network name (B4) is for sends you confirm yourself, so auto-signed ones don't ask for it.
 - For scheduled runs (nobody there), a missing match means a refusal, as today.
 
 ### C4. Keys, pausing and resuming
@@ -268,7 +282,7 @@ What you do:
 **Resume continues; renew starts again:**
 
 - **Resume** keeps the expiry and what was already spent, so restarting never gives a rule more money or more time.
-- **Renew** sets a new expiry and new budgets. On mainnet it also needs the typed network name, as creating one does.
+- **Renew** sets a new expiry and new budgets.
 
 What this changes from today: "Grant again" opens each script, and starts a full new budget and a new expiry every time, because what was spent lived only in memory. Storing it, with the hash of the script you approved, is what makes resuming several at once safe. If a script has changed since, it can't be resumed from the list: you open it, review it and renew.
 
@@ -338,12 +352,12 @@ A scheduled run may also match a user rule. The schedule's own policy is checked
 
 1. The mainnet password must differ from the development one.
 2. The 0.002 ETH-equivalent password threshold, and the default limits per network (the table in B4).
-3. The network's name, typed for the first mainnet send of each session.
+3. The network's name, typed for the first mainnet send of each session. _(Dropped on 2026-12-27.)_
 4. Narrow rules and schedule grants may last up to 30 days, with a required maximum in total beyond 7 days. Everything else, "Auto-approve everything" included, lasts at most 7. A warning comes before a rule expires (C1, C4).
 5. Token creation, launchpads and Bundle stay off in the first mainnet version (B5). `docs/PLAN.md` says what enabling them needs.
 6. Resuming after a restart keeps the expiry and what was already spent (C4).
-7. "Auto-approve everything" on mainnet has one 24 h cap across all wallets and networks, in US dollars: $100 unless changed. What can't be valued isn't auto-signed (C2).
-8. **Mainnet sending stays locked until the independent review is finished.** Parts B and C ship with a constant in the code that refuses every mainnet signature and broadcast, whatever the settings say. Only the review's PR removes it.
+7. "Auto-approve everything" on mainnet has one 24 h cap across all wallets and networks, in US dollars: $100 unless changed. What can't be valued isn't auto-signed (C2). _(Since 2026-12-27 the cap is suggested, and can be removed.)_
+8. **Mainnet sending stays locked until the independent review is finished.** Parts B and C ship with a constant in the code that refuses every mainnet signature and broadcast, whatever the settings say. Only the review's PR removes it. _(Unlocked on 2026-12-27, before Part C: see the amendment.)_
 
 ## Consequences
 

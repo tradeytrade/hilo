@@ -13,15 +13,15 @@ A local, visual editor for Ethereum networks and Solana. Your keys stay on your 
   <a href="https://github.com/tradeytrade/hilo/actions/workflows/integration.yml"><img src="https://github.com/tradeytrade/hilo/actions/workflows/integration.yml/badge.svg?branch=main" alt="Integration tests"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="License: MIT"></a>
   <img src="https://img.shields.io/badge/status-experimental-orange" alt="Status: experimental">
-  <img src="https://img.shields.io/badge/mainnet%20sending-locked-red" alt="Mainnet sending: locked">
+  <img src="https://img.shields.io/badge/mainnet-use%20at%20your%20own%20risk-red" alt="Mainnet: use at your own risk">
 </p>
 
 ![The Hilo editor: a script that checks a token every hour and buys it only if it passes](docs/assets/editor.png)
 
 > [!WARNING]
-> **Hilo is experimental and has not been audited by an outside party.** It works on simulations, local
-> forks and testnets. **Sending on mainnet is locked in the code** until its security review is done, and
-> no setting opens it. Do not use it with money you cannot afford to lose.
+> **Hilo is experimental and has not been audited by an outside party.** It can send on mainnet, once you
+> turn that on. You use it **at your own risk, with no warranty** ([license](LICENSE)): what it sends is your
+> responsibility, and a transaction cannot be undone. Do not use it with money you cannot afford to lose.
 
 You drag blocks onto a canvas and connect them with wires: white wires set the order, colored wires
 carry values. Then you simulate the script, run it on a local copy of a network, and try it on a
@@ -32,7 +32,8 @@ testnet. A small server on your computer, the runner, holds the keys and does th
 - **43 blocks**: transfers, swaps, approvals, schedules, balance triggers, loops, branches, lists of
   wallets and tokens, Telegram messages and more ([all blocks](docs/NODES.md)).
 - **Eight templates**, such as Weekly DCA, Split Income, Safe Buy with Check and Sell All Holdings.
-- **Four modes**: simulation, local fork, testnet and mainnet (locked). The same script runs in each.
+- **Four modes**: simulation, local fork, testnet and mainnet (off until you turn it on in
+  Settings). The same script runs in each.
 - **You see what you sign.** Every transaction is simulated first, and a dialog lists the wallet,
   recipient, amount, network and highest fee. Approving signs exactly that.
 - **Keys never leave the runner.** They are encrypted on disk with your password, and mainnet has a
@@ -48,13 +49,13 @@ testnet. A small server on your computer, the runner, holds the keys and does th
 
 | Network   | Local fork | Testnet                 | Mainnet | Swaps through              |
 | --------- | ---------- | ----------------------- | ------- | -------------------------- |
-| Base      | yes        | Base Sepolia            | locked  | Uniswap V3                 |
-| Arbitrum  | yes        | Arbitrum Sepolia        | locked  | Uniswap V3                 |
-| Optimism  | yes        | OP Sepolia              | locked  | Uniswap V3                 |
-| Polygon   | yes        | Amoy (transfers only)   | locked  | Uniswap V3                 |
-| BNB Chain | yes        | BNB Testnet             | locked  | PancakeSwap V3             |
-| Ethereum  | no         | Sepolia                 | locked  | Uniswap V3                 |
-| Solana    | yes        | Devnet (transfers only) | locked  | Jupiter, pump.fun, Meteora |
+| Base      | yes        | Base Sepolia            | yes     | Uniswap V3                 |
+| Arbitrum  | yes        | Arbitrum Sepolia        | yes     | Uniswap V3                 |
+| Optimism  | yes        | OP Sepolia              | yes     | Uniswap V3                 |
+| Polygon   | yes        | Amoy (transfers only)   | yes     | Uniswap V3                 |
+| BNB Chain | yes        | BNB Testnet             | yes     | PancakeSwap V3             |
+| Ethereum  | no         | Sepolia                 | yes     | Uniswap V3                 |
+| Solana    | yes        | Devnet (transfers only) | yes     | Jupiter, pump.fun, Meteora |
 
 ## Quick start
 
@@ -101,7 +102,7 @@ flowchart LR
     runner --> forks
   end
   runner --> testnets["Testnets"]
-  runner -. "locked" .-> mainnets["Mainnets"]
+  runner -. "off by default" .-> mainnets["Mainnets"]
 ```
 
 The editor never sees a key. Every on-chain write goes through one pipeline in the runner: check,

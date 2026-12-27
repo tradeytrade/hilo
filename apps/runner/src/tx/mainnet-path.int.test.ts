@@ -44,17 +44,9 @@ import {
   type TestRunner,
 } from "../testing/runner";
 import type { LimitPreset } from "./mainnet-limits";
-import type * as Lock from "./mainnet-lock";
 import { presetLimits } from "./mainnet-limits";
 import { ViemTxChain, type TxChain } from "./tx-chain";
 import { evmTx } from "./tx-store";
-
-/** Opens the lock in this process only. Everything here is sent to anvil on 127.0.0.1. */
-vi.mock("./mainnet-lock", async (original) => ({
-  ...(await original<typeof Lock>()),
-  mainnetSendingLocked: () => false,
-  assertMaySendOn: () => undefined,
-}));
 
 /**
  * The whole mainnet send path, on a local fork that says it is the real network: same chain ID, same

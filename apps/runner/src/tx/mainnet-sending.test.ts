@@ -11,25 +11,9 @@ import {
   type TestRunner,
 } from "../testing/runner";
 import type { ConfirmationMessage, ConfirmationView, Decision } from "./confirmations";
-import type * as Lock from "./mainnet-lock";
 import type { WriteIntent } from "./pipeline";
 import { ViemTxChain } from "./tx-chain";
 import { evmTx } from "./tx-store";
-
-/** Opens the lock for these tests only, which send to a fake chain in memory: never to a network. */
-const lock = vi.hoisted(() => ({ open: true }));
-vi.mock("./mainnet-lock", async (original) => {
-  const real = await original<typeof Lock>();
-  return {
-    ...real,
-    mainnetSendingLocked: () => !lock.open,
-    assertMaySendOn: (idOrKey: number | string) => {
-      if (!lock.open) {
-        real.assertMaySendOn(idOrKey);
-      }
-    },
-  };
-});
 
 const OTHER: Address = "0x70997970C51812dc3A010C7d01b50e0d17dc79C8";
 const TOKEN: Address = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913";
@@ -71,9 +55,6 @@ describe("where a mainnet transaction goes", () => {
     return made;
   };
 
-  beforeEach(() => {
-    lock.open = true;
-  });
   afterEach(() => {
     nodes.splice(0).forEach((server) => server.close());
   });
@@ -142,7 +123,6 @@ describe("sending on mainnet (ADR-0028 §B4)", () => {
   let whileOpen: () => void;
 
   beforeEach(async () => {
-    lock.open = true;
     chain = new FakeChain();
     asked = [];
     failures = [];
@@ -304,15 +284,6 @@ describe("sending on mainnet (ADR-0028 §B4)", () => {
     expect(chain.calls).toEqual([]);
   });
 
-  it("asks nothing and signs nothing while sending is locked in the code", async () => {
-    lock.open = false;
-    const sign = vi.spyOn(runner.ctx.vaults.forChain("base"), "signTransaction");
-    await expect(send(transfer())).rejects.toThrow(/still locked in this version/);
-    expect(asked).toHaveLength(0);
-    expect(sign).not.toHaveBeenCalled();
-    expect(chain.calls).toEqual([]);
-  });
-
   it("asks for the password on a fork by the fork's own limits", async () => {
     const dev = wallet("development");
     const intent = transfer(parseEther("0.5"), {
@@ -324,7 +295,7 @@ describe("sending on mainnet (ADR-0028 §B4)", () => {
     expect(chain.calls).toEqual(["simulate", "estimateGas", "broadcast"]);
   });
 
-  it("refuses on Solana too, before asking: the lock, the provider and the vault", async () => {
+  it("refuses on Solana too, before asking: the provider and the vault", async () => {
     const row = runner.ctx.wallets.getSolana(
       runner.ctx.wallets.create("Sol", "solana", "mainnet").id,
     );
@@ -351,8 +322,6 @@ describe("sending on mainnet (ADR-0028 §B4)", () => {
         .then(() => "sent")
         .catch((error: unknown) => (error as Error).message);
     expect(await refusal()).toMatch(/needs SOLANA_MAINNET_RPC_URL/);
-    lock.open = false;
-    expect(await refusal()).toMatch(/still locked in this version/);
     expect(await refusal({ chainKey: "solana-fork", to: row.address })).toMatch(
       /is a mainnet wallet/,
     );

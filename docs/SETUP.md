@@ -115,9 +115,18 @@ Testnets work without any setup. You need free test coins from a faucet: search 
 
 ## Mainnet
 
-**Sending on mainnet is locked in the code** until its security review is done. `HILO_ENABLE_MAINNET=true` shows
-the mode and lets you create its separate vault and read balances. It does not open sending, and nothing in
-`.env` does.
+Mainnet moves real money, and Hilo is experimental: you use it at your own risk, without warranty.
+
+1. **Set your own RPC** in `.env` for each network you want to send on (`BASE_RPC_URL`, `ETHEREUM_RPC_URL`,
+   `SOLANA_MAINNET_RPC_URL`…) and restart Hilo. Public RPCs are used for reading only.
+2. **Turn on mainnet** in Settings (the gear at the top right).
+3. **Create your mainnet vault** in Wallets → Mainnet. It has its own password and its own 24 words: write
+   them on paper. Choose its limits: Careful, Normal or No limits. You can change them later in Settings.
+4. **Start small.** Create two wallets, send a tiny amount to the first from an exchange or another wallet, and
+   run a Transfer block from one to the other before anything else.
+
+Optional: an RPC that keeps your transactions out of the public mempool until they land, for Ethereum, BNB
+Chain, Polygon and Solana. See `*_PROTECT_RPC_URL` in `.env.example`.
 
 ## Something does not work
 

@@ -1,8 +1,8 @@
 # Hilo — Security
 
-> Status: controls marked ✅ are implemented and tested. Mainnet is off by default, and **sending on
-> mainnet is locked in the code** until its independent review is done (§3.10). Everything here is
-> exercised on local forks, testnets and fake chains only.
+> Status: controls marked ✅ are implemented and tested. Mainnet is off until you turn it on
+> in Settings. It is **available, experimental, used at your own risk and without warranty** (§3.10).
+> Everything here is exercised on local forks, testnets and fake chains only.
 
 Hilo is a personal tool that signs transactions with keys derived from your seed, and (with a grant
 you approve) runs scripts on a schedule while you are away. Treat it like a hot wallet: keep only
@@ -45,7 +45,7 @@ ignores a `sessions.json` that others could change (all sessions end).
 | A swapped vault file (e.g. from another machine)                                        | ✅ Every time the vault is opened, the saved wallet addresses must match its derivation, or it stays locked. Only unlock opens a locked vault (reveal needs it unlocked). A new vault cannot be created while wallets of a missing one are saved                                                                                                                                                                                                                                                                                               |
 | A corrupted vault file                                                                  | ✅ Detected by a checksum and the AES-GCM tag, reported as damage, not as a wrong password                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 | Secrets committed to git                                                                | ✅ `.gitignore` covers `.env*`, `*.db*`, `keystore*.json`, `runner.token`, `sessions.json`. ✅ The vault is outside the repo                                                                                                                                                                                                                                                                                                                                                                                                                   |
-| Accidental mainnet use                                                                  | ✅ Mainnet off unless `HILO_ENABLE_MAINNET` is exactly `true`. ✅ Real money has a vault, words and a password of its own; no wallet works on both sides (§3.4). ✅ Even with mainnet on, sending is locked in the code until its review (§3.10). ✅ The pipeline refuses a network it may not write to at its first stage (§3.5). ✅ The editor marks mainnet in red on every screen, line and dialog                                                                                                                                         |
+| Accidental mainnet use                                                                  | ✅ Mainnet is off until you turn it on in Settings. ✅ Real money has a vault, words and a password of its own; no wallet works on both sides (§3.4). ✅ The pipeline refuses a network it may not write to at its first stage (§3.5). ✅ The editor marks mainnet in red on every screen, line and dialog                                                                                                                                                                                                                                     |
 | A misconfigured RPC (e.g. a mainnet URL as the fork)                                    | ✅ Each RPC must answer with the expected chain ID before it is used                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | A wrong contract address (e.g. a fake router)                                           | ✅ Uniswap addresses only from Uniswap's official pages, in typed config with their source; bytecode verified before first use, and swaps refused where any is missing (ADR-0020)                                                                                                                                                                                                                                                                                                                                                              |
 | Signed fork transactions replayed on a real network                                     | ✅ The fork runs as chain 31337 and production chain IDs are refused (ADR-0010)                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
@@ -68,7 +68,8 @@ ignores a `sessions.json` that others could change (all sessions end).
 - **Malware running as your user.** It can read the browser's session storage, talk to the runner,
   read process memory while the vault is unlocked, and log your keystrokes. Sessions keep out
   websites and other users, not your own account. What a session alone can do with money is
-  limited (ADR-0019): mainnet, above-limit sends and limit changes need the vault password.
+  limited (ADR-0019): above-limit sends and limit changes need the vault password. With "No limits"
+  on mainnet there is no such line: whoever holds a session can send while that vault is unlocked.
 - Physical access to an unlocked machine.
 - **Memory forensics.** JavaScript strings cannot be wiped. The password and the words (when shown)
   pass through strings; key bytes are kept in `Uint8Array`s and zeroed after use, best effort.
@@ -156,8 +157,8 @@ testnets, and `mainnet`. A vault's kind is part of what its encryption authentic
 cannot stand in for the other. Every wallet belongs to one vault and signs only for that vault's
 networks; the keystore checks this itself, before it touches a key.
 
-The mainnet vault exists only if you make it, with `HILO_ENABLE_MAINNET=true` and a typed phrase.
-Without that setting its routes do not exist. It refuses the development vault's password and its
+The mainnet vault exists only if you make it, after turning mainnet on in Settings. While mainnet is
+off its file is not read, its routes answer 404 and nothing can sign with it. It refuses the development vault's password and its
 words, and locks itself sooner. Resetting the development vault never touches it.
 
 With mainnet off, one path still reads it, on purpose (ADR-0025): before a wallet is removed,
@@ -271,23 +272,29 @@ passwords or RPC URLs.
 
 ### 3.10 Sending on mainnet (ADR-0028)
 
-**Locked today.** `MAINNET_SENDING_REVIEWED` in `apps/runner/src/tx/mainnet-lock.ts` is `false`, a
-constant and not a setting. The pipelines refuse a mainnet write at their first stage, and the
-keystore refuses to sign one. Only the pull request with the independent review may change it.
-`mainnet-sending.test.ts` opens it with a mock, against a fake chain in memory.
+**Available, experimental, at your own risk, without warranty.** You turn it on in Settings, with one
+notice the first time. While it is off, the pipelines refuse a mainnet write at their first stage, the
+mainnet vault cannot be opened and no mainnet RPC is used to send.
 
-What applies once it is open, on top of §3.5:
+A mainnet transaction asks once, in the same dialog as on a testnet, with its network in red. On top of
+§3.5:
 
 - **A provider RPC of yours** for each network. A public one is used for reading only.
-- **Small default limits** (0.01 ETH per transaction, 0.05 ETH in 24 hours, about the same value on
-  other coins), and the mainnet password above a fifth of the first. Each limit counts per wallet and
-  per network, so several wallets can spend several times as much.
-- **The network's name, typed**, for the first mainnet transaction of each tab.
-- **Slippage above 3 %** needs "allow" typed. **Unlimited approvals** are refused.
+- **The limits you chose** with the vault: _Careful_ (0.01 ETH per transaction, 0.05 ETH in 24 hours, the
+  password above 0.002 ETH), _Normal_ (0.1 and 0.5 ETH, the password above 0.1 ETH) or _No limits_ (never
+  the password). Other coins have about the same value. Changing them takes the mainnet password. Each
+  limit counts per wallet and per network, so several wallets can spend several times as much.
+- **Exact approvals only:** unlimited ones are refused.
+- **A second simulation** right before signing: if the chain changed meanwhile, nothing is signed.
 - **A protected RPC**, if you set one, is the only place a transaction is sent to. The dialog says
   where it goes, and says so when that is the public mempool.
 - **Off for now:** schedules (they arrive with auto-signing), and Create Token, Mint To, Revoke
   Authority, Graduate Token and Bundle.
+
+How it was checked: the whole path runs on a local fork of every mainnet in CI
+(`mainnet-path.int.test.ts`, `mainnet-solana.int.test.ts`), and a short
+[internal review](reviews/m8-mainnet-review.md) covered it. The report also lists **what forks cannot
+prove**. Hilo's developers never send a mainnet transaction as a test.
 
 ## 4. The local API
 

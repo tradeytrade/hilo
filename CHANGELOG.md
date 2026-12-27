@@ -8,12 +8,28 @@ What has changed for people who use Hilo, newest first. The format follows
 
 ### Added
 
+- **Sending on mainnet**, experimental and at your own risk, without warranty. Turn it on in Settings; it needs
+  your own RPC for each network ([setup](docs/SETUP.md#mainnet)).
+- **Mainnet limits: Careful, Normal or No limits**, chosen with the mainnet vault and changed in Settings.
+- A **Settings** window (the gear at the top right).
 - A public repository. Work before this date happened in a private one.
 - A logo, a README with pictures, a [setup guide](docs/SETUP.md), a [tutorial](docs/TUTORIAL.md), and the files
   an open project needs: license, contributing guide, code of conduct and security policy.
 
+### Changed
+
+- `HILO_ENABLE_MAINNET` is no longer used: remove it from your `.env`.
+- Mainnet asks once per transaction, like a testnet. There is nothing to type but the vault password, above
+  your limits.
+
 ### Fixed
 
+- A run no longer ends because the RPC failed for a moment while it waited for a transaction.
+- An unclear answer from the RPC while sending no longer counts as "refused": Hilo looks for the transaction instead
+  of offering to send it again.
+- A swap never uses a worse pool because the price of a better one could not be read.
+- A swap that landed is no longer shown as failed when its result could not be read.
+- Cancel works on Arbitrum, where a transaction needs more gas.
 - Swaps on the Solana fork no longer fail at random: they avoid small pools that move too fast for a copy.
 
 ## 2026-12-27

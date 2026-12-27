@@ -12,7 +12,6 @@ import {
   type TestRunner,
 } from "../testing/runner";
 import type { Authorization } from "../tx/authorization";
-import { MAINNET_LOCKED_MESSAGE } from "../tx/mainnet-lock";
 import type { WriteIntent } from "../tx/pipeline";
 import { KitSolanaTxChain } from "../tx/solana-tx-chain";
 import { ViemTxChain } from "../tx/tx-chain";
@@ -288,29 +287,25 @@ describe("the mainnet vault", () => {
       ).toThrow("the mainnet vault does not sign for this network");
     });
 
-    it("nothing signs or is sent on mainnet until the review unlocks it", async () => {
+    it("signs on mainnet only what was approved, and never for an unknown network", async () => {
       const { real } = await evm();
       const { mainnet } = runner.ctx.vaults;
+      const owner = real.address as Address;
+      expect(() => mainnet?.signTransaction(0, owner, NO_AUTHORIZATION, transaction(8453))).toThrow(
+        /approv|authoriz/i,
+      );
       expect(() =>
-        mainnet?.signTransaction(0, real.address as Address, NO_AUTHORIZATION, transaction(8453)),
-      ).toThrow(MAINNET_LOCKED_MESSAGE);
-      expect(() =>
-        mainnet?.signSolanaTransaction(
-          0,
-          real.address as SolanaAddress,
-          "solana",
-          NO_AUTHORIZATION,
-          new Uint8Array(),
-        ),
-      ).toThrow(MAINNET_LOCKED_MESSAGE);
-      // Bytes signed by anyone else do not leave through Hilo either. No client is ever made.
+        mainnet?.signTransaction(0, owner, NO_AUTHORIZATION, transaction(999_999)),
+      ).toThrow();
       const reached = vi.fn();
       const network = new Proxy({}, { get: () => reached });
       const viem = new ViemTxChain(network as never);
       const kit = new KitSolanaTxChain(network as never);
-      await expect(viem.broadcast("base", "0x00")).rejects.toThrow(MAINNET_LOCKED_MESSAGE);
-      await expect(kit.broadcast("solana", "AA==")).rejects.toThrow(MAINNET_LOCKED_MESSAGE);
-      await expect(kit.sendBundle("solana", ["AA=="])).rejects.toThrow(MAINNET_LOCKED_MESSAGE);
+      await expect(viem.broadcast("nowhere", "0x00")).rejects.toThrow(/does not know this network/);
+      await expect(kit.broadcast("nowhere", "AA==")).rejects.toThrow(/does not know this network/);
+      await expect(kit.sendBundle("nowhere", ["AA=="])).rejects.toThrow(
+        /does not know this network/,
+      );
       expect(reached).not.toHaveBeenCalled();
     });
 

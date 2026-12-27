@@ -14,7 +14,7 @@ or against a real EVM chain, with keys that never leave the machine.
 
 - Visual, Blueprint-style scripting: execution wires for ordering, typed data wires for values.
 - Safety first: `simulation → fork → testnet → mainnet`. Each mode is a strict superset of risk.
-  Mainnet stays off unless `HILO_ENABLE_MAINNET=true`.
+  Mainnet stays off until it is turned on in Settings.
 - One engine, two hosts. The same interpreter runs in the browser (simulation) and in the runner
   (real chains), so what you simulate is what executes.
 - Every on-chain write is auditable: run → step → tx, with explorer links, persisted locally.
@@ -214,7 +214,7 @@ are written for a human, e.g. _"Transfer › To is required: connect a Wallet or
 5. Impure outputs read downstream must come from a node that is guaranteed to have executed
    earlier on that path. Otherwise the result is a **warning** ("may be unset"), not an error.
 6. Mode-specific checks: on-chain nodes are allowed in simulation, but mainnet runs require
-   mainnet to be enabled plus a typed confirmation.
+   mainnet to be on.
 
 ---
 
@@ -295,7 +295,7 @@ interface ExecutionContext {
 | simulation (browser or runner) | runner wallets (public data) or deterministic fake wallets | `SimulatedWorld` (in-memory ledger, fixed prices, deterministic fake hashes) | auto-approve, logged | log only              |
 | fork                           | keystore                                                   | viem → the network's local Anvil fork                                        | modal                | real or log (setting) |
 | testnet                        | keystore                                                   | viem → Base Sepolia / Sepolia                                                | modal                | real                  |
-| mainnet                        | keystore                                                   | viem → mainnet (MEV-protected send RPC)                                      | **typed** modal      | real                  |
+| mainnet                        | keystore                                                   | viem → mainnet (MEV-protected send RPC)                                      | modal                | real                  |
 
 Capabilities in real modes enforce the **pre-flight pipeline** (§6.4). A node _cannot_ bypass it,
 because it never receives a raw client or signer.
@@ -425,7 +425,7 @@ cipher: aes-256-gcm{iv}, ciphertext, tag }`, using `node:crypto`. The header is 
 validate inputs ─► build tx ─► simulate (eth_call / simulateContract)
    ─► gas: estimate + balance check (value + maxFee × gas)
    ─► limits: per-tx, per-day (rolling 24 h, per wallet+token), per-script
-   ─► confirmation (node/script/mode policy; typed phrase on mainnet)
+   ─► confirmation (node/script/mode policy)
    ─► NonceManager.reserve ─► sign ─► journal(tx.signed) ─► broadcast
    ─► journal(tx.broadcast) ─► wait receipt (status check) ─► journal(tx.confirmed)
 ```
@@ -526,7 +526,7 @@ zod validates all payloads, and the same schemas are shared with the editor clie
   `explorer`, `rpcEnvVar`, `sendRpcEnvVar` (MEV-protected, mainnet), `isTestnet`, `isMainnet`,
   and DEX deployment addresses. Chains are grouped into **networks** (Base, Arbitrum, Optimism, Polygon,
   BNB Chain, Ethereum, Solana), each with a fork, testnet and mainnet version where Hilo has one
-  (ADR-0024). Mainnets are used only with `HILO_ENABLE_MAINNET=true`, and need a provider RPC to write
+  (ADR-0024). Mainnets are used only while mainnet is on in Settings, and need a provider RPC to write
   (`needsProvider`); a protected RPC, if set, is where they send (`sender()`, ADR-0028).
 - **Addresses** for Uniswap V3 and, on BNB Chain, PancakeSwap V3 (quoter, router, factory, wrapped
   coin) are copied from each exchange's official deployment docs, with the source URL and access date recorded next to each
@@ -595,7 +595,7 @@ The full threat model goes in `docs/SECURITY.md` (Milestone 1 draft, extended in
 
 - other local processes and websites talking to the runner (token + Host/Origin + localhost bind)
 - key exfiltration via logs and API (boundary + leak tests)
-- accidental mainnet spend (gate + typed confirm + limits)
+- accidental mainnet spend (off by default + own vault + limits)
 - double-send (journal + same-bytes rebroadcast)
 - malicious tokens (safety check, exact approvals)
 - malicious graph JSON (zod, no eval)

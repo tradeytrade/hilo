@@ -2,7 +2,7 @@
 
 Hilo is a local-first, single-user, node-based (Blueprint-style) editor for EVM and Solana wallet
 automations. A local runner executes graphs in `simulation → fork → testnet → mainnet` modes.
-Mainnet is off by default. Everything (UI, code, comments, docs, commits) is in **English**.
+Mainnet is off until it is turned on in Settings. Everything (UI, code, comments, docs, commits) is in **English**.
 
 Read first: `docs/ARCHITECTURE.md` (the design), `docs/PLAN.md` (milestones and current status),
 `docs/adr/` (why things are the way they are), `docs/SECURITY.md` (rules you must not break).
@@ -14,7 +14,8 @@ Read first: `docs/ARCHITECTURE.md` (the design), `docs/PLAN.md` (milestones and 
 - **M7 (Solana, token creation, batch selling) is done** (ADR-0022 and
   ADR-0023). `docs/SOLANA.md` explains how Solana differs from EVM.
 - **M8** has two parts (`docs/PLAN.md`): more EVM networks (ADR-0024), then three tracks:
-  the bug bash, mainnet and auto-signing (ADR-0028, in progress), and the docs.
+  the bug bash, mainnet and auto-signing (ADR-0028: mainnet sending works, auto-signing is next), and the
+  docs.
 - Open decisions, known gaps and the owner's working rules are in `docs/PLAN.md`, "Current state".
   Read it before starting anything. Past security reviews and their responses are in
   `docs/reviews/`.
@@ -142,8 +143,13 @@ shell/        top bar, palette, inspector, console, cheatsheet
 - Inside a Bundle a write is collected, not sent (`Origin.bundle`). A new Solana write goes through
   `SolanaPipeline.send`, `sendCreating` or `sendBatch`, so it works in bundles without extra code.
 - Two vaults (ADR-0028): every wallet has a `vault`, and a chain's is `vaultOfChain`. Never sign for a
-  chain with the other one. **Mainnet sending is locked** in `apps/runner/src/tx/mainnet-lock.ts`; only
-  the independent review's PR may change it. Tests open it with a mock, on fake chains only.
+  chain with the other one. Mainnet is turned on in Settings (`mainnet-switch.ts`). Keep its friction
+  low (the owner, 2026-12-27): one dialog per send, nothing typed but the password, no repeated warnings.
+- The mainnet send path runs on a fork of every mainnet (`mainnet-path.int.test.ts`,
+  `mainnet-solana.int.test.ts`): only there may a fork have a real chain ID, with random wallets that are
+  thrown away. **Never send a real mainnet transaction**, not even a tiny one: that is the owner's to do.
+- After a send, only an answer that proves a refusal (`RefusedError`) may free a transaction's nonce. Anything
+  unclear means "it may have landed": settle it, and never sign again.
 - Name a mainnet with `mainnetTag` ("Base · MAINNET") and the `mainnet` color, which nothing else uses.
 - Capabilities describe tokens from the chain (`tokenInfo`), never from the script (M5 review R1).
 - Unattended signing only through a schedule grant (`apps/runner/src/schedules/grants.ts`,

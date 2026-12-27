@@ -187,24 +187,20 @@ describe("every on-chain write goes through the pipeline", () => {
     }
   });
 
-  it("mainnet stays locked, by a constant, in every place that signs or sends (ADR-0028)", () => {
+  it("every place that signs or sends refuses an unknown network first", () => {
     const textOf = (name: string): string =>
       files.find(({ file }) => file === `apps/runner/src/${name}`)?.text ?? "";
-    // Only the pull request of the independent review may change this line, and this test.
-    expect(textOf("tx/mainnet-lock.ts")).toContain(
-      "const MAINNET_SENDING_REVIEWED = false as boolean;",
-    );
     // Before anything else in each: no earlier line could sign or send.
     const keystore = textOf("keystore/keystore.ts");
     expect(keystore).toMatch(/\): Hex \{\n\s+this\.#assertMaySignFor\(transaction\.chainId\);/);
     expect(keystore).toMatch(/signature: string \} \{\n\s+this\.#assertMaySignFor\(chainKey\);/);
-    expect(keystore).toContain("    assertMaySendOn(idOrKey);\n");
+    expect(keystore).toContain("    assertKnownNetwork(idOrKey);\n");
     for (const [name, calls] of [
       ["tx/tx-chain.ts", 1],
       ["tx/solana-tx-chain.ts", 2],
     ] as const) {
       const sends = textOf(name).match(
-        /async (?:broadcast|sendBundle)\([^)]*\): Promise<void> \{\n\s+assertMaySendOn\(chainKey\);/g,
+        /async (?:broadcast|sendBundle)\([^)]*\): Promise<void> \{\n\s+assertKnownNetwork\(chainKey\);/g,
       );
       expect(sends).toHaveLength(calls);
     }
