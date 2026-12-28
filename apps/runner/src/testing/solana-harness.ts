@@ -1,6 +1,7 @@
 import { nativeToken, type SolanaAddress } from "@hilo/graph";
 import { address, none, some } from "@solana/kit";
 import { getMintEncoder, TOKEN_2022_PROGRAM_ADDRESS } from "@solana-program/token-2022";
+import { expect, vi } from "vitest";
 import { literal, oneActionScript } from "./onchain-harness";
 import type { TestRunner } from "./runner";
 
@@ -65,6 +66,25 @@ export async function refreshPools(
     throw new Error("The last swap touched no pool.");
   }
   await Promise.all(pools.map((pool) => surfnet(rpcUrl, "surfnet_resetAccount", [pool])));
+  // The fork runs up to a second behind mainnet, and a pool refuses to be used before its last trade
+  // ("InvalidTimestamp").
+  const copiedAt = Math.ceil(Date.now() / 1_000);
+  await vi.waitFor(
+    async () => {
+      expect(await clockOf(rpcUrl)).toBeGreaterThan(copiedAt);
+    },
+    { timeout: 15_000, interval: 250 },
+  );
+}
+
+/** The time programs see on a chain, in seconds. */
+async function clockOf(rpcUrl: string): Promise<number> {
+  const { value } = (await surfnet(rpcUrl, "getAccountInfo", [
+    "SysvarC1ock11111111111111111111111111111111",
+    { encoding: "base64" },
+  ])) as { value: { data: [string, string] } };
+  // Slot, epoch start, epoch and leader epoch come first, with 8 bytes each.
+  return Number(Buffer.from(value.data[0], "base64").readBigInt64LE(32));
 }
 
 /** Puts a Token-2022 mint with 6 decimals on the chain that keeps `basisPoints` of transfers. */
