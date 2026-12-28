@@ -1,14 +1,18 @@
 import { ChainClients, ChainError } from "@hilo/chain";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { RefusedError, ViemTxChain } from "./tx-chain";
 
 type Answer =
   "bad gateway" | { readonly message: string; readonly code?: number; readonly status?: number };
 
-/** A node that serves chain 31337 and answers eth_sendRawTransaction the way it is told to. */
+/**
+ * A node that serves chain 31337, has a new block each time it is asked, and answers
+ * eth_sendRawTransaction the way it is told to.
+ */
 async function fakeNode(send: Answer): Promise<{ server: Server; url: string }> {
+  let blocks = 0;
   const server = createServer((request, response) => {
     let body = "";
     request.on("data", (chunk: Buffer) => (body += chunk.toString()));
@@ -20,6 +24,8 @@ async function fakeNode(send: Answer): Promise<{ server: Server; url: string }> 
       };
       if (method === "eth_chainId") {
         reply({ result: "0x7a69" });
+      } else if (method === "eth_blockNumber") {
+        reply({ result: `0x${(blocks += 1).toString(16)}` });
       } else if (send === "bad gateway") {
         response.statusCode = 502;
         response.end("Bad gateway");
@@ -61,6 +67,17 @@ describe("sending raw transactions", () => {
     expect(error).toBeInstanceOf(RefusedError);
     expect((error as Error).message).toBe(`The network refused the transaction (${message}).`);
     expect((error as Error).message).not.toContain("127.0.0.1");
+  });
+
+  it("asks for the newest block every time, whatever the computer's clock does", async () => {
+    const chain = await chainWith("bad gateway");
+    const first = await chain.blockNumber("anvil-base-fork");
+    vi.useFakeTimers({ toFake: ["Date"], now: Date.now() - 60_000 });
+    try {
+      expect(await chain.blockNumber("anvil-base-fork")).toBeGreaterThan(first);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("treats bytes the node already has as sent", async () => {
