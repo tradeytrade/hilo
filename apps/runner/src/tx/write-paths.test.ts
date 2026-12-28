@@ -175,6 +175,9 @@ describe("every on-chain write goes through the pipeline", () => {
     const body = keystore?.text.split("signTransaction(")[1] ?? "";
     expect(body.indexOf("consumeAuthorization(")).toBeGreaterThan(-1);
     expect(body.indexOf("consumeAuthorization(")).toBeLessThan(body.indexOf("withPrivateKey("));
+    // The keys held for grants too: only `heldFor` reads them, after the authorization.
+    expect(body.indexOf("consumeAuthorization(")).toBeLessThan(body.indexOf("heldFor(held"));
+    expect(keystore?.text.match(/#grantKeys\.get\(/g)).toHaveLength(3);
     // Solana: the blockhash rule and the authorization, both before the key.
     const solana = keystore?.text.split("signSolanaTransaction(")[1] ?? "";
     const key = solana.indexOf("withPrivateKey(");
@@ -182,7 +185,7 @@ describe("every on-chain write goes through the pipeline", () => {
     expect(solana.indexOf("isSafeBlockhash(")).toBeLessThan(key);
     expect(solana.indexOf("consumeSolanaAuthorization(")).toBeGreaterThan(-1);
     expect(solana.indexOf("consumeSolanaAuthorization(")).toBeLessThan(key);
-    for (const other of ["held.key", "ed25519SignWithKey(accountKey"]) {
+    for (const other of ["heldFor(held", "ed25519SignWithKey(accountKey"]) {
       expect(solana.indexOf(other)).toBeGreaterThan(solana.indexOf("consumeSolanaAuthorization("));
     }
   });

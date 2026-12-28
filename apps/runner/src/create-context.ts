@@ -85,8 +85,8 @@ export function createContext(
     opensOther: (password) => mainnetKeystore.opensWith(password),
     onLock: (reason) => {
       if (reason === "manual") {
-        // The keystore already wiped the keys; this ends the records and pauses the schedules.
-        grants.endAll("The vault was locked by hand.");
+        // The keystore already wiped the keys; this pauses the grants and their schedules.
+        grants.pauseAll("The vault was locked by hand.", "development");
       }
       hub.broadcast({ type: "keystore", status: keystore.status() });
     },
@@ -99,14 +99,17 @@ export function createContext(
     knownWallets: () => savedWallets("mainnet"),
     otherWallets: () => savedWallets("development"),
     opensOther: (password) => keystore.opensWith(password),
-    onLock: () => {
+    onLock: (reason) => {
+      if (reason === "manual") {
+        grants.pauseAll("The vault was locked by hand.", "mainnet");
+      }
       hub.broadcast({ type: "keystore", status: mainnetKeystore.status() });
     },
     ...keystoreOptions,
     kind: "mainnet",
   });
   const vaults: Vaults = new Vaults(keystore, mainnetKeystore);
-  const grants = new Grants(keystore);
+  const grants = new Grants(vaults, db);
   const scripts = new ScriptStore(db);
   const wallets = new WalletService(db, vaults, () => {
     hub.broadcast({ type: "wallets" });
@@ -128,7 +131,7 @@ export function createContext(
   // The pipeline and the runs share one kill switch.
   const killSwitch = new KillSwitch();
   killSwitch.onTrip(() => {
-    grants.endAll(`The kill switch is on: ${killSwitch.reason ?? "pressed"}.`);
+    grants.pauseAll(`The kill switch is on: ${killSwitch.reason ?? "pressed"}.`);
   });
   const pipeline = new TxPipeline({
     vaults,
@@ -283,7 +286,7 @@ export function createContext(
       },
     },
     endGrants: (reason) => {
-      grants.endAll(reason);
+      grants.endAll(reason, "development");
     },
     onReset: () => {
       removals.forgetAll();
@@ -323,6 +326,7 @@ export function createContext(
     vaultReset,
     close: () => {
       scheduler.stop();
+      grants.stop();
       runs.killSwitch.trip("The runner is shutting down.");
       vaults.lock();
       db.$client.close();

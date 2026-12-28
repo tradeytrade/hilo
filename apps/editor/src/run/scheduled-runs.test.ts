@@ -38,6 +38,7 @@ const schedule = {
   missed: { count: 0, recent: [] },
   next: [],
   grant: undefined,
+  resumable: false,
 } satisfies ScheduleView;
 
 describe("scheduled runs in the console", () => {

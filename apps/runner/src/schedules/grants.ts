@@ -1,7 +1,11 @@
 import { randomUUID } from "node:crypto";
-import type { SolanaAddress, SolanaChainKey } from "@hilo/graph";
+import { vaultOfChain, type SolanaAddress, type SolanaChainKey, type VaultKind } from "@hilo/graph";
 import type { Address } from "viem";
-import type { Keystore } from "../keystore/keystore";
+import { eq } from "drizzle-orm";
+import type { HiloDatabase } from "../db/database";
+import { policies, policySpends } from "../db/schema";
+import type { GrantWallet } from "../keystore/keystore";
+import type { Vaults } from "../keystore/vaults";
 import type { WriteIntent } from "../tx/pipeline";
 import type { SolanaWriteIntent } from "../tx/solana-pipeline";
 import type { Spend } from "../tx/tx-store";
@@ -9,7 +13,7 @@ import { evmTargetRefusal } from "./evm-grant-check";
 import { solanaTargetRefusal } from "./solana-grant-check";
 
 export const DEFAULT_GRANT_HOURS = 24;
-export const MAX_GRANT_HOURS = 7 * 24;
+export const MAX_GRANT_HOURS = 30 * 24;
 
 export interface GrantBudget {
   /** `native`, or a token address or mint. */
@@ -55,6 +59,9 @@ interface Lifetime {
   readonly id: string;
   readonly createdAt: number;
   readonly expiresAt: number;
+  readonly state: "active" | "paused";
+  /** Why it is paused. */
+  readonly reason: string | undefined;
 }
 
 export type EvmGrant = EvmGrantScope & Lifetime;
@@ -85,23 +92,76 @@ function tokenKey(grant: Grant, token: string): string {
   return grant.family === "evm" ? token.toLowerCase() : token;
 }
 
+/** Bigints as `{"$n": "123"}`, so a stored scope reads back as it was. */
+function toJson(scope: GrantScope): string {
+  return JSON.stringify(scope, (_key, value: unknown) =>
+    typeof value === "bigint" ? { $n: value.toString() } : value,
+  );
+}
+
+function fromJson(text: string): GrantScope {
+  return JSON.parse(text, (_key, value: unknown) =>
+    typeof value === "object" && value !== null && "$n" in value ? BigInt(String(value.$n)) : value,
+  ) as GrantScope;
+}
+
+function walletOf(grant: Grant): GrantWallet {
+  const { walletIndex: index } = grant;
+  return grant.family === "evm"
+    ? { family: "evm", index, address: grant.address }
+    : { family: "solana", index, address: grant.address };
+}
+
+/** A grant that stopped signing. A paused one can go on with the password; an ended one is gone. */
+export type GrantStop = (grant: Grant, reason: string, how: "paused" | "ended") => void;
+
 /**
- * Schedule grants (ADR-0019): created with the vault password, held in memory only, and checked on
- * every transaction of a scheduled run. They end when they expire, are revoked, or the vault is
- * locked by hand, the kill switch is pressed, or the runner restarts.
+ * Schedule grants (ADR-0019, ADR-0028 §C4): created with the vault password and checked on every
+ * transaction of a scheduled run. What a grant allows and what it spent are stored; its key is only
+ * ever in the keystore's memory. So a restart, a lock by hand and the kill switch pause it, and
+ * resuming it with the password keeps its expiry and what it spent.
  */
 export class Grants {
   readonly #grants = new Map<string, Grant>();
   readonly #spent = new Map<string, Map<string, bigint>>();
   readonly #runs = new Map<string, string>();
-  readonly #listeners = new Set<(grant: Grant, reason: string) => void>();
+  readonly #listeners = new Set<GrantStop>();
+  #stopped = false;
 
   constructor(
-    private readonly keystore: Keystore,
+    private readonly vaults: Vaults,
+    private readonly db: HiloDatabase,
     private readonly now: () => number = () => Date.now(),
-  ) {}
+  ) {
+    for (const row of db.select().from(policies).all()) {
+      const { id, createdAt, expiresAt } = row;
+      const restarted = row.state === "active";
+      const grant: Grant = {
+        ...fromJson(row.definition),
+        id,
+        createdAt,
+        expiresAt,
+        state: "paused",
+        reason: restarted ? "The runner restarted." : (row.reason ?? undefined),
+      };
+      this.#grants.set(id, grant);
+      this.#spent.set(id, new Map());
+      if (restarted) {
+        this.#store(grant);
+      }
+    }
+    for (const { policyId, token, amount } of db.select().from(policySpends).all()) {
+      const spent = this.#spent.get(policyId);
+      spent?.set(token, (spent.get(token) ?? 0n) + BigInt(amount));
+    }
+  }
 
-  /** Checks the password and holds the wallet's key. The hours are capped at 7 days. */
+  /** For shutdown: from then on nothing is recorded, and the next start says it restarted. */
+  stop(): void {
+    this.#stopped = true;
+  }
+
+  /** Checks the password and holds the wallet's key. The hours are capped at 30 days. */
   async create(scope: GrantScope, hours: number, password: string): Promise<Grant> {
     if (!(hours > 0 && hours <= MAX_GRANT_HOURS)) {
       throw new GrantError(
@@ -118,30 +178,81 @@ export class Grants {
         );
       }
     }
-    const id = randomUUID();
-    const index = scope.walletIndex;
-    await this.keystore.holdForGrant(
-      id,
-      scope.family === "evm"
-        ? { family: "evm", index, address: scope.address }
-        : { family: "solana", index, address: scope.address },
-      password,
-    );
     const createdAt = this.now();
-    const grant: Grant = { ...scope, id, createdAt, expiresAt: createdAt + hours * 3_600_000 };
+    const grant: Grant = {
+      ...scope,
+      id: randomUUID(),
+      createdAt,
+      expiresAt: createdAt + hours * 3_600_000,
+      state: "active",
+      reason: undefined,
+    };
+    const { id, expiresAt } = grant;
+    await this.vaults
+      .forChain(scope.chainKey)
+      .holdForGrants([{ id, wallets: [walletOf(grant)] }], password);
     this.#grants.set(id, grant);
     this.#spent.set(id, new Map());
+    this.db
+      .insert(policies)
+      .values({
+        id,
+        vault: vaultOfChain(scope.chainKey) ?? "development",
+        state: "active",
+        definition: toJson(scope),
+        createdAt,
+        expiresAt,
+      })
+      .run();
     return grant;
   }
 
-  /** Called with each grant that ends, and why. */
-  onEnd(listener: (grant: Grant, reason: string) => void): () => void {
+  /**
+   * Lets paused grants of one vault sign again, all of them or none. They keep their expiry and
+   * what they spent.
+   */
+  async resume(vault: VaultKind, ids: readonly string[], password: string): Promise<void> {
+    const paused = (): Grant[] =>
+      ids.map((id) => {
+        const grant = this.peek(id);
+        if (grant?.state !== "paused" || vaultOfChain(grant.chainKey) !== vault) {
+          throw new GrantError("One of these is not paused any more. Look at the list again.");
+        }
+        return grant;
+      });
+    await this.vaults.of(vault).holdForGrants(
+      paused().map((grant) => ({ id: grant.id, wallets: [walletOf(grant)] })),
+      password,
+    );
+    // The password check is slow: one may have ended meanwhile, and its key goes again.
+    let grants;
+    try {
+      grants = paused();
+    } catch (error) {
+      for (const id of ids) {
+        this.vaults.of(vault).releaseGrant(id);
+      }
+      throw error;
+    }
+    for (const grant of grants) {
+      this.#store({ ...grant, state: "active", reason: undefined });
+    }
+  }
+
+  /** Called with each grant that stops signing, why, and whether it can be resumed. */
+  onStop(listener: GrantStop): () => void {
     this.#listeners.add(listener);
     return () => this.#listeners.delete(listener);
   }
 
   /** A live grant, or undefined. An expired one is ended here. */
   get(id: string): Grant | undefined {
+    const grant = this.peek(id);
+    return grant?.state === "active" ? grant : undefined;
+  }
+
+  /** The same, paused ones included. */
+  peek(id: string): Grant | undefined {
     const grant = this.#grants.get(id);
     if (grant !== undefined && this.now() >= grant.expiresAt) {
       this.end(id, "The grant expired.");
@@ -150,28 +261,74 @@ export class Grants {
     return grant;
   }
 
+  /** Wipes its key. It keeps what it spent and its expiry, for `resume`. */
+  pause(id: string, reason: string): void {
+    const grant = this.#grants.get(id);
+    if (grant === undefined) {
+      return;
+    }
+    this.vaults.forChain(grant.chainKey).releaseGrant(id);
+    if (grant.state === "active" && !this.#stopped) {
+      this.#store({ ...grant, state: "paused", reason });
+      this.#tell(grant, reason, "paused");
+    }
+  }
+
+  /** Every active grant, or those of one vault. */
+  pauseAll(reason: string, vault?: VaultKind): void {
+    for (const { id, chainKey } of [...this.#grants.values()]) {
+      if (vault === undefined || vaultOfChain(chainKey) === vault) {
+        this.pause(id, reason);
+      }
+    }
+  }
+
+  /** Forgets the grant, with what it spent. */
   end(id: string, reason: string): void {
     const grant = this.#grants.get(id);
-    this.keystore.releaseGrant(id);
     if (grant === undefined) {
+      return;
+    }
+    this.vaults.forChain(grant.chainKey).releaseGrant(id);
+    if (this.#stopped) {
       return;
     }
     this.#grants.delete(id);
     this.#spent.delete(id);
+    this.db.transaction((t) => {
+      t.delete(policies).where(eq(policies.id, id)).run();
+      t.delete(policySpends).where(eq(policySpends.policyId, id)).run();
+    });
+    this.#tell(grant, reason, "ended");
+  }
+
+  endAll(reason: string, vault?: VaultKind): void {
+    for (const { id, chainKey } of [...this.#grants.values()]) {
+      if (vault === undefined || vaultOfChain(chainKey) === vault) {
+        this.end(id, reason);
+      }
+    }
+  }
+
+  #tell(grant: Grant, reason: string, how: "paused" | "ended"): void {
     for (const listener of [...this.#listeners]) {
-      listener(grant, reason);
+      listener(grant, reason, how);
     }
   }
 
-  endAll(reason: string): void {
-    for (const id of [...this.#grants.keys()]) {
-      this.end(id, reason);
-    }
+  #store(grant: Grant): void {
+    this.#grants.set(grant.id, grant);
+    this.db
+      .update(policies)
+      .set({ state: grant.state, reason: grant.reason ?? null })
+      .where(eq(policies.id, grant.id))
+      .run();
   }
 
+  /** Paused ones included. */
   list(): GrantView[] {
     return [...this.#grants.keys()].flatMap((id) => {
-      const grant = this.get(id);
+      const grant = this.peek(id);
       return grant === undefined ? [] : [this.#view(grant)];
     });
   }
@@ -277,7 +434,7 @@ export class Grants {
   ): Extract<Grant, { family: F }> | string {
     const grant = this.get(grantId);
     if (grant === undefined) {
-      return "The schedule's grant has ended, so nothing was signed. Grant it again to resume the schedule.";
+      return "The schedule's grant has ended, so nothing was signed. Open Schedules to resume it.";
     }
     if (
       grant.family !== family ||
@@ -334,6 +491,16 @@ export class Grants {
     if (grant === undefined || spent === undefined) {
       return;
     }
+    const at = this.now();
+    this.db.transaction((t) => {
+      for (const spend of [...spends, { token: "native", amount: costs }]) {
+        if (spend.amount > 0n) {
+          const token = tokenKey(grant, spend.token);
+          const amount = spend.amount.toString();
+          t.insert(policySpends).values({ policyId: grantId, token, amount, at }).run();
+        }
+      }
+    });
     for (const spend of [...spends, { token: "native", amount: costs }]) {
       const key = tokenKey(grant, spend.token);
       spent.set(key, (spent.get(key) ?? 0n) + spend.amount);

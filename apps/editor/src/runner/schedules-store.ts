@@ -60,6 +60,8 @@ export interface ScheduleView {
   readonly missed: { readonly count: number; readonly recent: readonly number[] };
   readonly next: readonly number[];
   readonly grant: GrantView | undefined;
+  /** Paused, and the password is enough to go on with the grant it has. */
+  readonly resumable: boolean;
 }
 
 interface SchedulesState {
@@ -97,9 +99,15 @@ export async function createSchedule(
   await loadSchedules();
 }
 
-/** Grants a schedule again, for `graph`: the script as the editor shows it. */
-export async function resumeSchedule(id: string, password: string, graph: Graph): Promise<void> {
-  await runnerFetch(`/api/v1/schedules/${encodeURIComponent(id)}/resume`, {
+/** Goes on with paused schedules: same expiry, and what is left of their budgets. */
+export async function resumeSchedules(ids: readonly string[], password: string): Promise<void> {
+  await runnerFetch("/api/v1/schedules/resume", { method: "POST", body: { ids, password } });
+  await loadSchedules();
+}
+
+/** A new grant, expiry and budget, for `graph`: the script as the editor shows it. */
+export async function renewSchedule(id: string, password: string, graph: Graph): Promise<void> {
+  await runnerFetch(`/api/v1/schedules/${encodeURIComponent(id)}/renew`, {
     method: "POST",
     body: { password, graph },
   });

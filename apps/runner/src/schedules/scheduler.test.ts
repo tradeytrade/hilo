@@ -1,7 +1,10 @@
 import type { RunEvent } from "@hilo/engine";
 import { GraphSchema, parseAmount, type Graph } from "@hilo/graph";
+import Database from "better-sqlite3";
+import { join } from "node:path";
 import { parseEther } from "viem";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { DB_FILE } from "../db/database";
 import { FakeChain } from "../testing/fake-chain";
 import { ETH, literal, walletLiteral, type ScriptWallet } from "../testing/onchain-harness";
 import { startTestRunner, TEST_PASSWORD, type TestRunner } from "../testing/runner";
@@ -205,14 +208,14 @@ describe("the scheduler", () => {
     expect(chain.sent).toEqual([]);
 
     // The password approves the version the editor shows, so the old one is refused.
-    const stale = await runner.call("POST", `/api/v1/schedules/${paused.id}/resume`, {
+    const stale = await runner.call("POST", `/api/v1/schedules/${paused.id}/renew`, {
       password: TEST_PASSWORD,
       graph: script(),
     });
     expect(stale.statusCode).toBe(409);
     expect(stale.json<{ error: string }>().error).toMatch(/not the one you see/);
     // Granting again approves this version.
-    const resumed = await runner.call("POST", `/api/v1/schedules/${paused.id}/resume`, {
+    const resumed = await runner.call("POST", `/api/v1/schedules/${paused.id}/renew`, {
       password: TEST_PASSWORD,
       graph: script("0.005"),
     });
@@ -301,7 +304,7 @@ describe("the scheduler", () => {
     expect((await only()).missed.count).toBe(1);
     expect(
       (
-        await runner.call("POST", `/api/v1/schedules/${(await only()).id}/resume`, {
+        await runner.call("POST", `/api/v1/schedules/${(await only()).id}/renew`, {
           password: TEST_PASSWORD,
           graph: script(),
         })
@@ -310,7 +313,7 @@ describe("the scheduler", () => {
     await runner.call("POST", "/api/v1/kill-switch/reset", { password: TEST_PASSWORD });
 
     const id = (await only()).id;
-    await runner.call("POST", `/api/v1/schedules/${id}/resume`, {
+    await runner.call("POST", `/api/v1/schedules/${id}/renew`, {
       password: TEST_PASSWORD,
       graph: script(),
     });
@@ -318,7 +321,7 @@ describe("the scheduler", () => {
     expect((await only()).pausedReason).toBe("The vault was locked by hand.");
 
     await runner.call("POST", "/api/v1/keystore/unlock", { password: TEST_PASSWORD });
-    await runner.call("POST", `/api/v1/schedules/${id}/resume`, {
+    await runner.call("POST", `/api/v1/schedules/${id}/renew`, {
       password: TEST_PASSWORD,
       graph: script(),
     });
@@ -346,9 +349,76 @@ describe("the scheduler", () => {
     expect((await runner.call("POST", `/api/v1/schedules/${id}/pause`)).json()).toMatchObject({
       state: "paused",
       pausedReason: "Paused in the editor.",
+      resumable: true,
     });
-    expect(runner.ctx.grants.list()).toEqual([]);
+    expect(runner.ctx.grants.get((await only()).grantId ?? "")).toBeUndefined();
     await runner.call("DELETE", `/api/v1/schedules/${id}`);
     expect(await schedules()).toEqual([]);
+    expect(runner.ctx.grants.list()).toEqual([]);
+  });
+
+  it("resumes after a restart with the same expiry and budget, and runs nothing late", async () => {
+    await create();
+    at(T0 + MINUTE);
+    await vi.waitFor(async () => {
+      expect((await only()).lastRun?.status).toBe("succeeded");
+    });
+    const before = await only();
+    await runner.close({ keep: true });
+    vi.setSystemTime(T0 + 10 * MINUTE);
+    runner = await startTestRunner({}, { chain: () => chain, pollMs: 5 }, runner.dir);
+
+    const paused = await only();
+    expect(paused).toMatchObject({ state: "paused", resumable: true });
+    expect(paused.grant?.budgets).toEqual(before.grant?.budgets);
+    const resume = (ids: string[], password = TEST_PASSWORD) =>
+      runner.call("POST", "/api/v1/schedules/resume", { ids, password });
+    expect((await resume([paused.id], "wrong password")).statusCode).toBe(401);
+    expect((await resume([paused.id, "gone"])).statusCode).toBe(404);
+    expect((await only()).state).toBe("paused");
+
+    expect((await resume([paused.id])).statusCode).toBe(200);
+    const after = await only();
+    expect(after).toMatchObject({ state: "active", missed: { count: 9 } });
+    expect(after.grant?.expiresAt).toBe(before.grant?.expiresAt);
+    expect(after.grant?.budgets).toEqual(before.grant?.budgets);
+    // The nine it missed are not made up for; the next one runs.
+    runner.ctx.scheduler.tick();
+    expect(chain.sent).toHaveLength(1);
+    at(T0 + 11 * MINUTE);
+    await vi.waitFor(() => {
+      expect(chain.sent).toHaveLength(2);
+    });
+  });
+
+  it("does not resume a schedule whose script changed, or whose grant expired", async () => {
+    await create();
+    const { id } = await only();
+    const resume = async () =>
+      (
+        await runner.call("POST", "/api/v1/schedules/resume", {
+          ids: [id],
+          password: TEST_PASSWORD,
+        })
+      ).statusCode;
+    await runner.call("POST", `/api/v1/schedules/${id}/pause`);
+    await runner.call("PUT", "/api/v1/scripts/scr_sweep", script("0.005"));
+    expect((await only()).resumable).toBe(false);
+    expect(await resume()).toBe(409);
+    await runner.call("PUT", "/api/v1/scripts/scr_sweep", script());
+    expect((await only()).resumable).toBe(true);
+    vi.setSystemTime(T0 + 25 * 60 * MINUTE);
+    expect((await only()).resumable).toBe(false);
+    expect(await resume()).toBe(409);
+  });
+
+  it("drops a grant left without its schedule by a crash", async () => {
+    await create();
+    await runner.close({ keep: true });
+    const db = new Database(join(runner.dir, DB_FILE));
+    db.prepare("DELETE FROM settings WHERE key = 'schedules'").run();
+    db.close();
+    runner = await startTestRunner({}, { chain: () => chain, pollMs: 5 }, runner.dir);
+    expect(runner.ctx.grants.list()).toEqual([]);
   });
 });

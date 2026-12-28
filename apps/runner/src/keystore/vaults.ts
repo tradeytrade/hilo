@@ -2,8 +2,8 @@ import { vaultOfChain, type VaultKind } from "@hilo/graph";
 import { KeystoreError, type Keystore } from "./keystore";
 
 /**
- * The vaults of this runner (ADR-0028), for development and for mainnet. Each is a `Keystore` with its own file, words and password. Code that
- * signs asks for the vault of a network, never for "the" vault.
+ * The vaults of this runner (ADR-0028), for development and for mainnet. Each is a `Keystore` with
+ * its own file, words and password. Code that signs asks for the vault of a network, never for "the" vault.
  */
 export class Vaults {
   constructor(

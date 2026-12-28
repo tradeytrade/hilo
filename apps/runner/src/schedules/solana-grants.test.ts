@@ -403,7 +403,7 @@ describe("schedule grants on Solana (ADR-0022 §7)", () => {
 
       const moved = graph({ wallet: main() }, "solana-devnet");
       await runner.call("PUT", "/api/v1/scripts/scr_watch", moved);
-      const resumed = await runner.call("POST", `/api/v1/schedules/${created.id}/resume`, {
+      const resumed = await runner.call("POST", `/api/v1/schedules/${created.id}/renew`, {
         password: TEST_PASSWORD,
         graph: moved,
       });
@@ -439,7 +439,7 @@ describe("schedule grants on Solana (ADR-0022 §7)", () => {
       ).json<ScriptWallet>();
       const moved = graph({ wallet: walletLiteral(evm) }, "base-sepolia");
       await runner.call("PUT", "/api/v1/scripts/scr_watch", moved);
-      const resumed = await runner.call("POST", `/api/v1/schedules/${created.id}/resume`, {
+      const resumed = await runner.call("POST", `/api/v1/schedules/${created.id}/renew`, {
         password: TEST_PASSWORD,
         graph: moved,
         grant: { ...created.request, walletId: evm.id, recipients: [] },

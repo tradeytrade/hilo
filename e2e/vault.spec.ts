@@ -574,9 +574,9 @@ test("schedule a script: it runs on its own every minute, in the runner", async 
   await card.getByRole("button", { name: "Pause" }).click();
   await expect(card.getByRole("status")).toHaveText("Paused");
   await expect(card).toContainText("Paused in the editor.");
-  // Granting again approves the script as it is open here.
+  // Resuming goes on with the same grant.
   await card.getByLabel("Vault password").fill(PASSWORD);
-  await card.getByRole("button", { name: "Grant again" }).click();
+  await card.getByRole("button", { name: "Resume" }).click();
   await expect(card.getByRole("status")).toHaveText("Active");
   await card.getByRole("button", { name: "Pause" }).click();
   await expect(card.getByRole("status")).toHaveText("Paused");

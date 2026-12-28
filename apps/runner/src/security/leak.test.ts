@@ -419,12 +419,16 @@ describe("no key material leaks", () => {
     });
     const scheduleId = (schedule.json as { id: string }).id;
     await call("POST", `/api/v1/schedules/${scheduleId}/pause`);
-    await call("POST", `/api/v1/schedules/${scheduleId}/resume`, {
+    await call("POST", `/api/v1/schedules/${scheduleId}/renew`, {
       body: { password: `${PASSWORD}x`, graph: weekly },
     });
-    await call("POST", `/api/v1/schedules/${scheduleId}/resume`, {
+    await call("POST", `/api/v1/schedules/${scheduleId}/renew`, {
       body: { password: PASSWORD, graph: weekly },
     });
+    await call("POST", `/api/v1/schedules/${scheduleId}/pause`);
+    for (const password of [`${PASSWORD}x`, PASSWORD]) {
+      await call("POST", "/api/v1/schedules/resume", { body: { ids: [scheduleId], password } });
+    }
     await call("DELETE", `/api/v1/schedules/${scheduleId}`);
     await call("POST", "/api/v1/schedules/nope/pause");
     await call("DELETE", "/api/v1/schedules/nope");
@@ -604,13 +608,14 @@ describe("no key material leaks", () => {
     expect(statusOf("POST /api/v1/keystore/mainnet/create")).toEqual([400, 409, 200]);
     expect(statusOf("POST /api/v1/keystore/mainnet/reveal")).toEqual([401, 200]);
     expect(statusOf("POST /api/v1/keystore/mainnet/unlock")).toEqual([401, 200]);
-    // A schedule (and its grant) needs the password, to be created and to be granted again.
+    // A schedule (and its grant) needs the password, to be created, renewed and resumed.
     // Without the script the editor shows: 400.
     expect(statusOf("POST /api/v1/schedules")).toEqual([400, 401, 200]);
-    const resumes = exchanges.filter(({ route }) =>
-      /^POST \/api\/v1\/schedules\/[0-9a-f-]{36}\/resume$/.test(route),
+    const renewals = exchanges.filter(({ route }) =>
+      /^POST \/api\/v1\/schedules\/[0-9a-f-]{36}\/renew$/.test(route),
     );
-    expect(resumes.map(({ status }) => status)).toEqual([401, 200]);
+    expect(renewals.map(({ status }) => status)).toEqual([401, 200]);
+    expect(statusOf("POST /api/v1/schedules/resume")).toEqual([401, 200]);
     // Removing one too; a second removal finds nothing.
     expect(statusOf("DELETE /api/v1/limits")).toEqual([401, 200, 404]);
     // Ending the other sessions needs the password too.

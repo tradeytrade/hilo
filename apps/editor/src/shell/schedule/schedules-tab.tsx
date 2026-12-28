@@ -20,7 +20,8 @@ import {
   createSchedule,
   deleteSchedule,
   pauseSchedule,
-  resumeSchedule,
+  renewSchedule,
+  resumeSchedules,
   sendTestNotification,
   useSchedules,
   type GrantRequest,
@@ -434,7 +435,7 @@ function units(raw: string, decimals: number): string {
 
 function ScheduleCard({ schedule }: { schedule: ScheduleView }): ReactElement {
   const wallets = useRunner((state) => state.wallets);
-  // Granting again approves the script you see, so it must be the open one.
+  // Renewing approves the script you see, so it must be the open one.
   const isOpen = useDocStore((state) => state.doc.id === schedule.scriptId);
   const [password, setPassword] = useState("");
   const [problem, setProblem] = useState<string | undefined>();
@@ -535,14 +536,14 @@ function ScheduleCard({ schedule }: { schedule: ScheduleView }): ReactElement {
           >
             Pause
           </Button>
-        ) : !isOpen ? (
+        ) : !schedule.resumable && !isOpen ? (
           <Button
             disabled={busy}
             onClick={() => {
               act(() => openScript(schedule.scriptId));
             }}
           >
-            Open the script to grant it again
+            Open the script to renew it
           </Button>
         ) : (
           <form
@@ -550,8 +551,12 @@ function ScheduleCard({ schedule }: { schedule: ScheduleView }): ReactElement {
             onSubmit={(event) => {
               event.preventDefault();
               act(async () => {
+                if (schedule.resumable) {
+                  await resumeSchedules([schedule.id], password);
+                  return;
+                }
                 await saveNow();
-                await resumeSchedule(schedule.id, password, useDocStore.getState().doc);
+                await renewSchedule(schedule.id, password, useDocStore.getState().doc);
               });
             }}
           >
@@ -568,7 +573,7 @@ function ScheduleCard({ schedule }: { schedule: ScheduleView }): ReactElement {
               />
             </label>
             <Button type="submit" variant="primary" disabled={busy || password === ""}>
-              Grant again
+              {schedule.resumable ? "Resume" : "Renew"}
             </Button>
           </form>
         )}

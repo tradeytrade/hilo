@@ -34,6 +34,7 @@ import { evmToken } from "../runs/evm-values";
 import { behaviorHash } from "./graph-hash";
 import {
   DEFAULT_GRANT_HOURS,
+  MAX_GRANT_HOURS,
   GrantError,
   type GrantBudget,
   type Grants,
@@ -68,7 +69,7 @@ export const GrantRequest = z.object({
   recipients: z.array(AnyAddressSchema).max(50),
   ownWallets: z.boolean(),
   swaps: z.boolean(),
-  hours: z.number().positive().max(168).default(DEFAULT_GRANT_HOURS),
+  hours: z.number().positive().max(MAX_GRANT_HOURS).default(DEFAULT_GRANT_HOURS),
 });
 export type GrantRequest = z.infer<typeof GrantRequest>;
 
@@ -126,6 +127,8 @@ export interface ScheduleView extends StoredSchedule {
   readonly next: readonly number[];
   readonly grant: GrantView | undefined;
   readonly network: NetworkKey;
+  /** Paused, and its grant still covers the script: the password is enough to go on. */
+  readonly resumable: boolean;
 }
 
 const MODE_OF_NETWORK = { fork: "fork", testnet: "testnet" } as const;
@@ -161,7 +164,8 @@ function solanaAddressOf(text: string, network: string): SolanaAddress {
 /**
  * Runs scripts on their Schedule triggers (M6), each with its grant (ADR-0019). Without a live
  * grant, with the kill switch on, or after the script changed, a schedule pauses, and every time
- * it should have run counts as missed. The runner's restart pauses all of them: grants end with it.
+ * it should have run counts as missed. The runner's restart pauses all of them, since the keys of
+ * their grants were only in memory; resuming goes on with the same grants.
  */
 export class Scheduler {
   #schedules: StoredSchedule[];
@@ -186,21 +190,30 @@ export class Scheduler {
     },
   ) {
     this.#schedules = this.#load();
-    // Grants do not survive a restart, so no schedule is active after one.
+    // The keys of the grants do not survive a restart, so no schedule is active after one.
     for (const schedule of this.#schedules) {
       if (schedule.state === "active") {
-        this.#pause(
-          schedule,
-          "The runner restarted, and grants end with it. Grant the schedule again to resume it.",
-        );
+        this.#pause(schedule, "The runner restarted.");
       }
     }
-    o.grants.onEnd((grant, reason) => {
+    // A grant whose schedule was never saved (a crash in between) has nobody to use it.
+    for (const { id } of o.grants.list()) {
+      if (!this.#schedules.some(({ grantId }) => grantId === id)) {
+        o.grants.end(id, "Its schedule no longer exists.");
+      }
+    }
+    o.grants.onStop((grant, reason, how) => {
       if (this.#stopped) {
         return;
       }
       for (const schedule of this.#schedules) {
-        if (schedule.grantId === grant.id && schedule.state === "active") {
+        if (schedule.grantId !== grant.id) {
+          continue;
+        }
+        if (how === "ended") {
+          delete schedule.grantId;
+        }
+        if (schedule.state === "active") {
           this.#pause(schedule, reason);
         }
       }
@@ -258,7 +271,11 @@ export class Scheduler {
         // Shown as no upcoming runs.
       }
       const network = schedule.network ?? DEFAULT_NETWORK[schedule.family ?? "evm"];
-      return { ...schedule, network, next, grant };
+      const resumable =
+        schedule.state === "paused" &&
+        grant !== undefined &&
+        this.#hashOf(schedule.scriptId) === grant.graphHash;
+      return { ...schedule, network, next, grant, resumable };
     });
   }
 
@@ -276,7 +293,7 @@ export class Scheduler {
     const duplicate = (): boolean =>
       this.#schedules.some((s) => s.scriptId === scriptId && s.triggerId === triggerId);
     if (duplicate()) {
-      throw new RequestError(409, "This trigger is already scheduled. Grant it again instead.");
+      throw new RequestError(409, "This trigger is already scheduled. Renew it instead.");
     }
     return this.#exclusive(`trigger:${scriptId}:${triggerId}`, async () => {
       const schedule = await this.#newSchedule(
@@ -289,7 +306,7 @@ export class Scheduler {
         if (schedule.grantId !== undefined) {
           this.o.grants.end(schedule.grantId, "This trigger was scheduled twice.");
         }
-        throw new RequestError(409, "This trigger is already scheduled. Grant it again instead.");
+        throw new RequestError(409, "This trigger is already scheduled. Renew it instead.");
       }
       this.#schedules.push(schedule);
       this.#save();
@@ -356,25 +373,76 @@ export class Scheduler {
     if (behaviorHash(graph) !== shownHash) {
       throw new RequestError(
         409,
-        "The script saved in the runner is not the one you see. Open it, check it, and grant it again.",
+        "The script saved in the runner is not the one you see. Open it, check it, and try again.",
       );
     }
   }
 
+  #hashOf(scriptId: string): string | undefined {
+    const graph = this.o.scripts.get(scriptId);
+    return graph === undefined ? undefined : behaviorHash(graph);
+  }
+
   /**
-   * Grants a paused schedule again, for the script as the user sees it (`shownHash`), which must
+   * Goes on with paused schedules, with the grants they have: same expiry, same budget, minus what
+   * they spent (ADR-0028 §C4). All of one vault, with its password; all of them or none.
+   */
+  async resume(ids: readonly string[], password: string): Promise<ScheduleView[]> {
+    this.#refuseWhileKilled();
+    // What was due while they were paused is counted as missed now, not run late.
+    this.tick();
+    const grantIds = this.list()
+      .filter(({ id }) => ids.includes(id))
+      .map(({ scriptName, resumable, grantId }) => {
+        if (!resumable || grantId === undefined) {
+          throw new RequestError(
+            409,
+            `"${scriptName}" cannot be resumed as it was. Open the script, check it, and renew its schedule.`,
+          );
+        }
+        return grantId;
+      });
+    if (grantIds.length !== new Set(ids).size || grantIds.length === 0) {
+      throw new RequestError(404, "One of these schedules does not exist any more.");
+    }
+    try {
+      await this.o.grants.resume("development", grantIds, password);
+    } catch (error) {
+      throw error instanceof GrantError ? new RequestError(409, error.message) : error;
+    }
+    if (this.o.killSwitch.tripped) {
+      for (const id of grantIds) {
+        this.o.grants.pause(id, "The kill switch is on.");
+      }
+      this.#refuseWhileKilled();
+    }
+    for (const schedule of this.#schedules) {
+      if (schedule.grantId !== undefined && grantIds.includes(schedule.grantId)) {
+        schedule.state = "active";
+        delete schedule.pausedReason;
+        // A balance that moved while it was paused is not acted on.
+        delete schedule.watch?.balance;
+        delete schedule.watch?.candidate;
+      }
+    }
+    this.#save();
+    return this.list().filter(({ id }) => ids.includes(id));
+  }
+
+  /**
+   * Gives a schedule a new grant, for the script as the user sees it (`shownHash`), which must
    * be the one saved in the runner.
    */
-  async resume(
+  async renew(
     id: string,
     password: string,
     shownHash: string,
     request?: GrantRequest,
   ): Promise<ScheduleView> {
-    return this.#exclusive(`schedule:${id}`, () => this.#resume(id, password, shownHash, request));
+    return this.#exclusive(`schedule:${id}`, () => this.#renew(id, password, shownHash, request));
   }
 
-  async #resume(
+  async #renew(
     id: string,
     password: string,
     shownHash: string,
@@ -411,11 +479,7 @@ export class Scheduler {
 
   pause(id: string): ScheduleView {
     const schedule = this.#find(id);
-    if (schedule.grantId !== undefined) {
-      // Ending the grant pauses the schedule (onEnd), with this reason.
-      this.o.grants.end(schedule.grantId, "Paused in the editor.");
-    }
-    this.#pause(schedule, "Paused in the editor.", false);
+    this.#pause(schedule, "Paused in the editor.", { tell: false });
     this.#save();
     return this.#view(id);
   }
@@ -572,15 +636,17 @@ export class Scheduler {
     }
     const grant = schedule.grantId === undefined ? undefined : this.o.grants.get(schedule.grantId);
     if (grant === undefined) {
-      return "The grant ended. Grant the schedule again to resume it.";
+      return "The grant ended. Renew the schedule to go on.";
     }
     const graph = this.o.scripts.get(schedule.scriptId);
     if (graph === undefined) {
-      return "The script was deleted from the runner.";
+      const reason = "The script was deleted from the runner.";
+      this.o.grants.end(grant.id, reason);
+      return reason;
     }
     if (behaviorHash(graph) !== grant.graphHash) {
       const reason =
-        "The script changed since it was granted, so the grant no longer covers it. Grant it again to approve this version.";
+        "The script changed since it was granted, so the grant no longer covers it. Renew it to approve this version.";
       this.o.grants.end(grant.id, reason);
       return reason;
     }
@@ -634,7 +700,8 @@ export class Scheduler {
       if (schedule.failures >= MAX_FAILURES_IN_A_ROW && schedule.state === "active") {
         this.#pause(
           schedule,
-          `Its last ${String(schedule.failures)} runs failed (the last: ${message ?? "see Run History"}). Fix the script, then grant it again.`,
+          `Its last ${String(schedule.failures)} runs failed (the last: ${message ?? "see Run History"}). Fix the script, then renew it.`,
+          { end: true },
         );
       } else if (schedule.failures === 1) {
         // One message when it starts failing, not one per run (review R9).
@@ -658,15 +725,16 @@ export class Scheduler {
     };
   }
 
-  #pause(schedule: StoredSchedule, reason: string, tell = true): void {
-    const grantId = schedule.grantId;
+  /** Whatever paused it, the key goes (review R2). `end`: only a new grant may start it again. */
+  #pause(schedule: StoredSchedule, reason: string, { tell = true, end = false } = {}): void {
+    const { grantId } = schedule;
+    // Paused first, so the listener above does not pause it twice.
     schedule.state = "paused";
     schedule.pausedReason = reason;
-    delete schedule.grantId;
-    if (grantId !== undefined) {
-      // Whatever paused it, the key goes with the grant (review R2). Ending it here finds this
-      // schedule already paused, so it does not pause it twice.
+    if (grantId !== undefined && end) {
       this.o.grants.end(grantId, reason);
+    } else if (grantId !== undefined) {
+      this.o.grants.pause(grantId, reason);
     }
     if (tell) {
       this.#tell(`Hilo: the schedule of "${schedule.scriptName}" is paused. ${reason}`);
