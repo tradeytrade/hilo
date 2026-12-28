@@ -104,7 +104,7 @@ describe("the script's network", () => {
   it("marks the forks that are not running, and refuses a network without a fork", async () => {
     useUi.setState({ mode: "fork" });
     useRunner.setState({
-      connection: { state: "connected", version: "1", mainnetEnabled: false },
+      connection: { state: "connected", version: "1" },
       runningForks: undefined,
     });
     vi.stubGlobal("fetch", () =>

@@ -20,7 +20,6 @@ import {
   type PublicClient,
 } from "viem";
 import { ChainError, RevertedError, revertReason, isRateLimited } from "./errors";
-import { MAINNET_OFF, mainnetIsOff, type MainnetIsOn } from "./mainnet-gate";
 import {
   needsProvider,
   rpcConfig,
@@ -64,11 +63,7 @@ export class ChainClients {
   /** Clients of protected RPCs, once they proved their chain. */
   readonly #senders = new Map<string, Promise<PublicClient>>();
 
-  /** `mainnetIsOn` is asked on every use, so turning mainnet off closes open connections too. */
-  constructor(
-    env: Readonly<Record<string, string | undefined>>,
-    private readonly mainnetIsOn: MainnetIsOn = mainnetIsOff,
-  ) {
+  constructor(env: Readonly<Record<string, string | undefined>>) {
     this.#env = env;
   }
 
@@ -76,9 +71,6 @@ export class ChainClients {
     const config = rpcConfig(key);
     if (config === undefined) {
       throw new ChainError(`${findChain(key)?.name ?? key} is not an EVM network Hilo can use.`);
-    }
-    if (config.network === "mainnet" && !this.mainnetIsOn()) {
-      throw new ChainError(MAINNET_OFF);
     }
     return config;
   }
@@ -136,22 +128,20 @@ export class ChainClients {
   }
 
   /**
-   * On mainnet, who sees a transaction before it lands. Sources, read 2026-12-22:
+   * On a mainnet with a public mempool, whether the transaction goes through it. Undefined where a
+   * sequencer orders transactions and there is none. Sources, read 2026-12-22:
    * - https://docs.optimism.io/op-stack/protocol/differences ("Mempool rules")
    * - https://docs.base.org/base-chain/network-information/block-building ("Mempool Visibility")
    * - https://docs.arbitrum.io/how-arbitrum-works/deep-dives/sequencer
    */
   sentThrough(key: string): string | undefined {
     const config = this.config(key);
-    if (config.network !== "mainnet") {
+    if (config.network !== "mainnet" || config.protectEnvVar === undefined) {
       return undefined;
     }
-    if (config.protectEnvVar === undefined) {
-      return "Your RPC provider, which passes it to the network's sequencer. There is no public mempool";
-    }
     return this.#protected(config) === undefined
-      ? `Your RPC provider, to the public mempool: others can see it before it lands, and trade around it. Set ${config.protectEnvVar} in .env to avoid that`
-      : `The protected RPC in ${config.protectEnvVar}, not the public mempool`;
+      ? "Public mempool"
+      : `Protected RPC (${config.protectEnvVar})`;
   }
 
   /**
@@ -246,7 +236,7 @@ export class ChainClients {
 
   /** The link to a transaction on the network's explorer, if it has one. */
   explorerTx(key: string, hash: string): string | undefined {
-    // Not through `config`: a mainnet transaction stays in the history while mainnet is off.
+    // Not through `config`: a network Hilo does not know has no link, instead of an error.
     const explorer = rpcConfig(key)?.explorer;
     return explorer === undefined ? undefined : `${explorer}/tx/${hash}`;
   }

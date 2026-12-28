@@ -57,7 +57,7 @@ describe("access control", () => {
 
   it("answers health without a token, and nothing else", async () => {
     const health = await request({ host: "127.0.0.1:4317" }, "/api/v1/health");
-    expect(health.json()).toEqual({ status: "ok", version: RUNNER_VERSION, mainnetEnabled: false });
+    expect(health.json()).toEqual({ status: "ok", version: RUNNER_VERSION });
     for (const url of [
       "/api/v1/session",
       "/api/v1/keystore",

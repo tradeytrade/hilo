@@ -2,7 +2,7 @@
 
 Hilo is a local-first, single-user, node-based (Blueprint-style) editor for EVM and Solana wallet
 automations. A local runner executes graphs in `simulation → fork → testnet → mainnet` modes.
-Mainnet is off until it is turned on in Settings. Everything (UI, code, comments, docs, commits) is in **English**.
+Everything (UI, code, comments, docs, commits) is in **English**.
 
 Read first: `docs/ARCHITECTURE.md` (the design), `docs/PLAN.md` (milestones and current status),
 `docs/adr/` (why things are the way they are), `docs/SECURITY.md` (rules you must not break).
@@ -35,33 +35,33 @@ Read first: `docs/ARCHITECTURE.md` (the design), `docs/PLAN.md` (milestones and 
 
 ## Commands (run from the repo root)
 
-| Command                  | What it does                                                                                 |
-| ------------------------ | -------------------------------------------------------------------------------------------- |
-| `pnpm install`           | Install everything (pnpm 12; Node 26)                                                        |
-| `pnpm start`             | Runner + editor (+ `--fork [base,arbitrum,…]`, `--solana [plain]`), opens browser signed in  |
-| `pnpm dev`               | Editor on http://127.0.0.1:5173 + runner on 127.0.0.1:4317 (Turbo)                           |
-| `pnpm check`             | lint + format check + typecheck + unit tests + build (run before commits)                    |
-| `pnpm verify`            | typecheck + unit tests per package, cached by Turbo (what the hook runs)                     |
-| `pnpm lint` / `lint:fix` | ESLint (type-aware, strict, zero warnings)                                                   |
-| `pnpm format`            | Prettier write                                                                               |
-| `pnpm typecheck`         | `tsc` per package via Turbo                                                                  |
-| `pnpm test`              | Unit tests (`unit` + `unit-dom` Vitest projects)                                             |
-| `pnpm test:coverage`     | Unit tests with v8 coverage                                                                  |
-| `pnpm test:integration`  | `*.int.test.ts`, starts real `anvil` processes                                               |
-| `pnpm test:e2e`          | Playwright on its own ports (5183/4327); screenshot in `artifacts/`                          |
-| `pnpm build`             | Editor (Vite) + runner (esbuild bundle → `apps/runner/dist/main.js`)                         |
-| `pnpm docs:nodes`        | Regenerates `docs/NODES.md` from the registry (`check` fails if stale)                       |
-| `pnpm docs:images`       | Follows docs/TUTORIAL.md in the app; retakes the pictures in `docs/assets/`                  |
-| `pnpm demo:weekly-dca`   | Simulates the mockup script and prints its events                                            |
-| `pnpm demo:vault`        | Vault → backup check → two wallets → fund on a local chain → balances                        |
-| `pnpm demo:swap`         | Base fork: buy USDC with ETH, sell half back, print confirmations/history                    |
-| `pnpm demo:safe-buy`     | Base fork: schedule Safe Buy with Check every minute; honeypot refused                       |
-| `pnpm demo:solana`       | Solana fork: SOL and USDC transfers, a Jupiter buy, a crash and resume                       |
-| `pnpm demo:launch`       | Solana fork: create, launch, graduate, sell a batch, two bundles                             |
-| `pnpm build:test-tokens` | Recompile `contracts/` (forge) into `packages/chain/src/testing/test-token.ts`               |
-| `pnpm demo:networks`     | Five EVM forks: buy and sell on each network's exchange (or name some)                       |
-| `pnpm demo:mainnet-ui`   | Mainnet vault, mode, run (refused) and dialog on a runner that reaches no chain; screenshots |
-| `pnpm fork [names]`      | anvil forks, one port each (default Base, 31337 on :8545; `--plain`: empty chain)            |
+| Command                  | What it does                                                                                  |
+| ------------------------ | --------------------------------------------------------------------------------------------- |
+| `pnpm install`           | Install everything (pnpm 12; Node 26)                                                         |
+| `pnpm start`             | Runner + editor (+ `--fork [base,arbitrum,…]`, `--solana [plain]`), opens browser signed in   |
+| `pnpm dev`               | Editor on http://127.0.0.1:5173 + runner on 127.0.0.1:4317 (Turbo)                            |
+| `pnpm check`             | lint + format check + typecheck + unit tests + build (run before commits)                     |
+| `pnpm verify`            | typecheck + unit tests per package, cached by Turbo (what the hook runs)                      |
+| `pnpm lint` / `lint:fix` | ESLint (type-aware, strict, zero warnings)                                                    |
+| `pnpm format`            | Prettier write                                                                                |
+| `pnpm typecheck`         | `tsc` per package via Turbo                                                                   |
+| `pnpm test`              | Unit tests (`unit` + `unit-dom` Vitest projects)                                              |
+| `pnpm test:coverage`     | Unit tests with v8 coverage                                                                   |
+| `pnpm test:integration`  | `*.int.test.ts`, starts real `anvil` processes                                                |
+| `pnpm test:e2e`          | Playwright on its own ports (5183/4327); screenshot in `artifacts/`                           |
+| `pnpm build`             | Editor (Vite) + runner (esbuild bundle → `apps/runner/dist/main.js`)                          |
+| `pnpm docs:nodes`        | Regenerates `docs/NODES.md` from the registry (`check` fails if stale)                        |
+| `pnpm docs:images`       | Follows docs/TUTORIAL.md in the app; retakes the pictures in `docs/assets/`                   |
+| `pnpm demo:weekly-dca`   | Simulates the mockup script and prints its events                                             |
+| `pnpm demo:vault`        | Vault → backup check → two wallets → fund on a local chain → balances                         |
+| `pnpm demo:swap`         | Base fork: buy USDC with ETH, sell half back, print confirmations/history                     |
+| `pnpm demo:safe-buy`     | Base fork: schedule Safe Buy with Check every minute; honeypot refused                        |
+| `pnpm demo:solana`       | Solana fork: SOL and USDC transfers, a Jupiter buy, a crash and resume                        |
+| `pnpm demo:launch`       | Solana fork: create, launch, graduate, sell a batch, two bundles                              |
+| `pnpm build:test-tokens` | Recompile `contracts/` (forge) into `packages/chain/src/testing/test-token.ts`                |
+| `pnpm demo:networks`     | Five EVM forks: buy and sell on each network's exchange (or name some)                        |
+| `pnpm demo:mainnet-ui`   | Mainnet vault, mode, run (no chain) and dialog on a runner that reaches no chain; screenshots |
+| `pnpm fork [names]`      | anvil forks, one port each (default Base, 31337 on :8545; `--plain`: empty chain)             |
 
 Single package: `pnpm --filter @hilo/<name> <script>`. Single test file:
 `pnpm exec vitest run path/to/file.test.ts`.
@@ -143,8 +143,10 @@ shell/        top bar, palette, inspector, console, cheatsheet
 - Inside a Bundle a write is collected, not sent (`Origin.bundle`). A new Solana write goes through
   `SolanaPipeline.send`, `sendCreating` or `sendBatch`, so it works in bundles without extra code.
 - Two vaults (ADR-0028): every wallet has a `vault`, and a chain's is `vaultOfChain`. Never sign for a
-  chain with the other one. Mainnet is turned on in Settings (`mainnet-switch.ts`). Keep its friction
-  low (the owner, 2026-12-27): one dialog per send, nothing typed but the password, no repeated warnings.
+  chain with the other one. Mainnet is always available: a network works once its
+  RPC is in `.env` (`needsProvider`). Keep friction low (the owner, 2026-12-28): one dialog per send, nothing
+  typed but the password, and no warning text, banner or notice that only restates the obvious. Say facts
+  (network, amount, fee, real errors), not cautions.
 - The mainnet send path runs on a fork of every mainnet (`mainnet-path.int.test.ts`,
   `mainnet-solana.int.test.ts`): only there may a fork have a real chain ID, with random wallets that are
   thrown away. **Never send a real mainnet transaction**, not even a tiny one: that is the owner's to do.

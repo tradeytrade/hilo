@@ -12,15 +12,14 @@ import { NetworkSelect } from "../networks/network-select";
 import { scriptNetwork } from "../networks/script-network";
 import { runPlace } from "../run/run-place";
 import { useRunStore } from "../run/run-store";
-import { useRunner } from "../runner/runner-store";
+import { lockVaults, useRunner } from "../runner/runner-store";
 import { useUi } from "../ui-store";
 import { KillSwitch } from "./kill-switch";
 import { Logo } from "./logo";
-import { MAINNET_OFF_HINT, MODE_INFO, networkProblem } from "./modes";
+import { MODE_INFO, networkAnswer } from "./modes";
 import { ScriptMenu } from "./script-menu";
 
 export interface TopBarProps {
-  readonly mainnetEnabled: boolean;
   /**
    * Runs in the selected mode, and only there. There is one run button on purpose: a second one
    * that always simulated sat next to it and ran in the browser while Testnet was selected.
@@ -82,7 +81,23 @@ function UndoRedo(): ReactElement {
   );
 }
 
-export function TopBar({ mainnetEnabled, onRun, onStop }: TopBarProps): ReactElement {
+/** Closes the mainnet vault at once, from wherever you are. It also closes itself after a while. */
+function LockButton(): ReactElement | null {
+  const open = useRunner((state) => state.mainnetKeystore?.state === "unlocked");
+  return open ? (
+    <Button
+      className="border-mainnet!"
+      title="Lock the vaults"
+      aria-label="Lock vaults"
+      onClick={() => void lockVaults()}
+    >
+      <Lock className="size-3.5" aria-hidden="true" />
+      <span className="max-[1500px]:sr-only">Lock</span>
+    </Button>
+  ) : null;
+}
+
+export function TopBar({ onRun, onStop }: TopBarProps): ReactElement {
   const mode = useUi((state) => state.mode);
   const name = useDocStore((state) => state.doc.name);
   const rename = useDocStore((state) => state.rename);
@@ -95,10 +110,10 @@ export function TopBar({ mainnetEnabled, onRun, onStop }: TopBarProps): ReactEle
   const network = useDocStore((state) => scriptNetwork(state.doc));
   const place = runPlace(mode, network);
   const chains = useRunner((state) => state.chains);
-  const missing = networkProblem(mode, network, chains);
+  const missing = networkAnswer(mode, network, chains);
   const runBlocked =
     blocked ??
-    (missing === undefined ? undefined : `${missing}. Choose another mode or network.`) ??
+    missing ??
     (mode === "simulation"
       ? undefined
       : !connected
@@ -132,10 +147,7 @@ export function TopBar({ mainnetEnabled, onRun, onStop }: TopBarProps): ReactEle
         onValueChange={(value) => {
           // Radix sends "" when the active item is clicked again; keep the current mode.
           if (isExecutionMode(value)) {
-            // Off, Mainnet opens the place to turn it on.
-            useUi.setState(
-              value === "mainnet" && !mainnetEnabled ? { settings: true } : { mode: value },
-            );
+            useUi.setState({ mode: value });
           }
         }}
         aria-label="Execution mode"
@@ -143,12 +155,11 @@ export function TopBar({ mainnetEnabled, onRun, onStop }: TopBarProps): ReactEle
       >
         {EXECUTION_MODES.map((m) => {
           const info = MODE_INFO[m];
-          const locked = m === "mainnet" && !mainnetEnabled;
           return (
             <ToggleGroup.Item
               key={m}
               value={m}
-              title={locked ? MAINNET_OFF_HINT : `${info.label} mode`}
+              title={`${info.label} mode`}
               className={clsx(
                 "flex items-center gap-1.5 rounded-[5px] px-2 py-1 text-muted whitespace-nowrap transition-colors",
                 "hover:text-ink data-[state=on]:bg-line data-[state=on]:text-ink",
@@ -159,7 +170,6 @@ export function TopBar({ mainnetEnabled, onRun, onStop }: TopBarProps): ReactEle
               <span className={clsx("size-2 rounded-full", info.dot)} aria-hidden="true" />
               {/* A narrow window keeps the colored dots; the name stays for screen readers. */}
               <span className="max-[1000px]:sr-only">{info.label}</span>
-              {locked && <Lock className="size-3" aria-label="off" />}
             </ToggleGroup.Item>
           );
         })}
@@ -215,6 +225,7 @@ export function TopBar({ mainnetEnabled, onRun, onStop }: TopBarProps): ReactEle
         <Square className="size-3.5" aria-hidden="true" />
         <span className="max-[1400px]:sr-only">Stop</span>
       </Button>
+      <LockButton />
       <KillSwitch />
       <Button
         variant="ghost"

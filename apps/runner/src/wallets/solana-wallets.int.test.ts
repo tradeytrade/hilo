@@ -30,6 +30,7 @@ describe.skipIf(findSurfpool() === undefined)("Solana wallets on a local Surfpoo
     expect(chains.filter((chain) => chain.family === "solana").map((chain) => chain.key)).toEqual([
       "solana-fork",
       "solana-devnet",
+      "solana",
     ]);
   });
 

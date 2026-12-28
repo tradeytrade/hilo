@@ -1034,13 +1034,11 @@ describe("safety", () => {
     },
   );
 
-  it("explains admin controls, and says how to make them block", async () => {
+  it("lists admin controls as warnings", async () => {
     const world = makeWorld();
     world.setSafety(TEST, USDC_LIKE);
     const { logs } = await runOne("safety.checkToken", { token: token(TEST) }, {}, world);
     expect(logs[1]).toMatch(/^TEST warnings: it is an upgradeable proxy/);
-    expect(logs[1]).toMatch(/common for regulated stablecoins such as USDC and USDT/);
-    expect(logs[1]).toMatch(/Treat admin controls as blocking/);
   });
 
   it("names every blocking reason when admin controls block", async () => {

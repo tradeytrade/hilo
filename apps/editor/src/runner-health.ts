@@ -2,7 +2,6 @@
 export interface RunnerHealth {
   readonly status: "ok";
   readonly version: string;
-  readonly mainnetEnabled: boolean;
 }
 
 export type RunnerStatus =
@@ -26,9 +25,7 @@ function isRunnerHealth(value: unknown): value is RunnerHealth {
     "status" in value &&
     value.status === "ok" &&
     "version" in value &&
-    typeof value.version === "string" &&
-    "mainnetEnabled" in value &&
-    typeof value.mainnetEnabled === "boolean"
+    typeof value.version === "string"
   );
 }
 

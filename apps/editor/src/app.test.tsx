@@ -7,7 +7,7 @@ import { emptyGraph, useDocStore } from "./document/doc-store";
 import { clearConsole } from "./run/run-store";
 import { useRunner, type Connection } from "./runner/runner-store";
 import { takePendingCode } from "./runner/session";
-import { useUi } from "./ui-store";
+import { lastMode, useUi } from "./ui-store";
 
 /** Pretends to connect, the way the real runner store would. */
 const connectAs = (connection: Connection) => (): Promise<Connection> => {
@@ -16,8 +16,7 @@ const connectAs = (connection: Connection) => (): Promise<Connection> => {
 };
 
 const offline = connectAs({ state: "offline", reason: "Runner is not reachable." });
-const online = (mainnetEnabled: boolean) =>
-  connectAs({ state: "connected", version: "0.4.0", mainnetEnabled });
+const online = connectAs({ state: "connected", version: "0.4.0" });
 
 describe("editor shell", () => {
   beforeEach(() => {
@@ -38,21 +37,18 @@ describe("editor shell", () => {
     expect(screen.getByRole("log")).toBeInTheDocument();
   });
 
-  it("starts in simulation mode, with mainnet off until Settings turns it on", async () => {
-    render(<App connect={online(false)} />);
+  it("offers every mode, mainnet included, and remembers the one used last", async () => {
+    render(<App connect={online} />);
+    expect(await screen.findByText("Runner online (v0.4.0).")).toBeVisible();
+    expect(lastMode()).toBe("simulation");
     const modes = screen.getByRole("radiogroup", { name: "Execution mode" });
-    expect(within(modes).getByRole("radio", { name: /Simulation/ })).toBeChecked();
-    expect(await screen.findByText(/Runner online \(v0\.4\.0, mainnet off\)/)).toBeVisible();
-    await userEvent.setup().click(within(modes).getByRole("radio", { name: /Mainnet/ }));
-    expect(screen.getByRole("dialog", { name: "Settings" })).toBeVisible();
-    expect(useUi.getState().mode).toBe("simulation");
-  });
-
-  it("switches to mainnet once the runner has it on", async () => {
-    render(<App connect={online(true)} />);
-    await screen.findByText(/mainnet on/);
-    await userEvent.setup().click(screen.getByRole("radio", { name: /Mainnet/ }));
-    expect(useUi.getState().mode).toBe("mainnet");
+    expect(within(modes).getByRole("radio", { name: "Simulation" })).toBeChecked();
+    await userEvent.setup().click(within(modes).getByRole("radio", { name: "Mainnet" }));
+    expect(within(modes).getByRole("radio", { name: "Mainnet" })).toBeChecked();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(lastMode()).toBe("mainnet");
+    localStorage.setItem("hilo:last-mode", "something else");
+    expect(lastMode()).toBe("simulation");
   });
 
   it("switches mode, logs it, and needs the runner outside simulation", async () => {

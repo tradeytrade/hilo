@@ -5,8 +5,8 @@ import { LIMITED_FOR_MS, endpointAdvice } from "../../runner/endpoint-advice";
 import type { RunnerChain } from "../../runner/types";
 
 /**
- * Says when the shown Solana network runs on a public endpoint, and what to put in .env instead. It
- * keeps its place while balances load, so the list below does not move.
+ * Says when the shown network's RPC limits requests, and, on Solana's public one, what to put in .env
+ * instead.
  */
 export function EndpointNote({
   chain,
@@ -32,21 +32,16 @@ export function EndpointNote({
   }, [limitedAt]);
   const advice = endpointAdvice(chain);
   const limited = limitedAt !== undefined && Math.max(now, limitedAt) - limitedAt < LIMITED_FOR_MS;
-  if (advice === undefined && !limited) {
+  if (!limited) {
     return null;
   }
   return (
     <div role="note" aria-label="RPC endpoint" className="flex gap-1.5 text-xs text-muted">
-      <Gauge
-        className={`mt-0.5 size-3.5 shrink-0 ${limited ? "text-warn" : ""}`}
-        aria-hidden="true"
-      />
+      <Gauge className="mt-0.5 size-3.5 shrink-0 text-warn" aria-hidden="true" />
       <p>
-        {limited && (
-          <span className="text-warn">
-            The RPC is limiting requests: Hilo spaces them out and retries.{" "}
-          </span>
-        )}
+        <span className="text-warn">
+          The RPC is limiting requests: Hilo spaces them out and retries.{" "}
+        </span>
         {advice}
       </p>
     </div>

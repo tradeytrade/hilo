@@ -4,7 +4,6 @@ import {
   findChain,
   formatUnits,
   networkOfChain,
-  vaultOfChain,
   type ChainFamily,
   type VaultKind,
   type ChainKey,
@@ -12,7 +11,6 @@ import {
   type NetworkKey,
 } from "@hilo/graph";
 import { create } from "zustand";
-import { homeChain } from "../networks/script-network";
 import { forgetRunnerRuns, log } from "../run/run-store";
 import { RunnerRequestError, runnerFetch } from "./client";
 import {
@@ -45,16 +43,14 @@ export type Connection =
   | { readonly state: "offline"; readonly reason: string }
   /** No session in this tab: it needs a link the runner printed. `reason` says why, if known. */
   | { readonly state: "needs-link"; readonly reason?: string }
-  | { readonly state: "connected"; readonly version: string; readonly mainnetEnabled: boolean };
+  | { readonly state: "connected"; readonly version: string };
 
 interface RunnerState {
   readonly connection: Connection;
   /** The development vault. */
   readonly keystore: KeystoreStatus | undefined;
-  /** The mainnet vault; undefined while mainnet is off. */
+  /** The mainnet vault. Like the development one, undefined until the runner answers. */
   readonly mainnetKeystore: KeystoreStatus | undefined;
-  /** Mainnet was turned on before: its notice is shown the first time only. */
-  readonly mainnetNoticeSeen: boolean;
   readonly mainnetLimits: LimitPreset;
   readonly wallets: readonly RunnerWallet[];
   /** Wallets removed from Hilo, newest removal first (ADR-0025). */
@@ -82,7 +78,6 @@ export const useRunner = create<RunnerState>(() => ({
   connection: { state: "checking" },
   keystore: undefined,
   mainnetKeystore: undefined,
-  mainnetNoticeSeen: false,
   mainnetLimits: "careful",
   wallets: [],
   archivedWallets: [],
@@ -143,30 +138,9 @@ function setKeystore(status: KeystoreStatus): void {
   }
 }
 
-/** Mainnet was turned on or off, or its limits changed, here or in another tab. */
-function applyMainnet(view: MainnetView): void {
-  const { connection, balanceChain } = useRunner.getState();
-  useRunner.setState({
-    mainnetKeystore: view.mainnetKeystore ?? undefined,
-    mainnetNoticeSeen: view.mainnetNoticeSeen,
-    mainnetLimits: view.mainnetLimits,
-  });
-  if (connection.state !== "connected" || connection.mainnetEnabled === view.mainnetEnabled) {
-    return;
-  }
-  useRunner.setState({ connection: { ...connection, mainnetEnabled: view.mainnetEnabled } });
-  log({ tone: "info", text: `Mainnet is ${view.mainnetEnabled ? "on" : "off"}.` });
-  if (!view.mainnetEnabled && vaultOfChain(balanceChain) === "mainnet") {
-    setBalanceChain(homeChain(networkOfChain(balanceChain)?.key ?? "base"));
-  }
-  void Promise.all([refreshWallets(), refreshChains()]).catch(() => undefined);
-}
-
-/** Turns mainnet on or off in the runner. Turning it off locks its vault. */
-export async function setMainnet(enabled: boolean): Promise<void> {
-  applyMainnet(
-    await runnerFetch<MainnetView>("/api/v1/mainnet", { method: "PUT", body: { enabled } }),
-  );
+/** The mainnet vault or its limits changed, here or in another tab. */
+function applyMainnet({ mainnetKeystore, mainnetLimits }: MainnetView): void {
+  useRunner.setState({ mainnetKeystore, mainnetLimits });
 }
 
 /** Chooses mainnet's limits as a whole. The runner checks the mainnet vault's password. */
@@ -395,14 +369,12 @@ export async function connectRunner(): Promise<Connection> {
     setKeystore(session.keystore);
     useRunner.setState({
       killSwitch: session.killSwitch,
-      mainnetKeystore: session.mainnetKeystore ?? undefined,
-      mainnetNoticeSeen: session.mainnetNoticeSeen,
+      mainnetKeystore: session.mainnetKeystore,
       mainnetLimits: session.mainnetLimits,
     });
     const connection = set({
       state: "connected",
       version: session.version,
-      mainnetEnabled: session.mainnetEnabled,
     });
     await Promise.all([
       openEvents(mine),
@@ -654,7 +626,7 @@ export async function lockVaults(): Promise<void> {
   setKeystore(await runnerFetch<KeystoreStatus>("/api/v1/keystore/lock", { method: "POST" }));
 }
 
-/** The mainnet vault. The runner answers for it only while mainnet is on (ADR-0028). */
+/** The mainnet vault (ADR-0028). */
 export const mainnetVault = vaultActions("mainnet");
 
 /** The development vault, the only one that can be reset. */

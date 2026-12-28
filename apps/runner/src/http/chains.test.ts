@@ -17,25 +17,29 @@ afterEach(async () => {
 it("lists the networks of both families, with explorer links where there is an explorer", async () => {
   runner = await startTestRunner();
   const { chains } = (await runner.call("GET", "/api/v1/chains")).json<{
-    chains: { key: string; family: string; addressUrl: string | null; faucetUrl: string | null }[];
+    chains: {
+      key: string;
+      family: string;
+      addressUrl: string | null;
+      faucetUrl: string | null;
+      network: string;
+    }[];
   }>();
   const url = (key: string) => chains.find((chain) => chain.key === key)?.addressUrl;
   expect(url("anvil-base-fork")).toBeNull();
   expect(url("base-sepolia")).toMatch(/^https:\/\/.+\/address\/\{address\}$/);
   expect(url("solana-devnet")).toBe("https://explorer.solana.com/address/{address}?cluster=devnet");
   expect(url("solana-fork")).toMatch(/\/address\/\{address\}\?cluster=custom&customUrl=http/);
-  expect(chains.some((chain) => chain.key === "solana" || chain.key === "base")).toBe(false);
   // A testnet wallet starts empty, so each one says where to get coins; a fork needs no faucet.
-  for (const { key, faucetUrl } of chains) {
-    expect(faucetUrl === null).toBe(key.endsWith("-fork"));
+  for (const { faucetUrl, network } of chains) {
+    expect(faucetUrl === null).toBe(network !== "testnet");
   }
 });
 
-it("lists mainnets only when mainnet is on, and says what each still needs", async () => {
+it("lists every mainnet, and says which setting each one still needs", async () => {
   runner = await startTestRunner({
     BASE_RPC_URL: "https://base.provider.example/v2/key",
   });
-  await runner.turnOnMainnet();
   const answer = await runner.call("GET", "/api/v1/chains");
   const { chains } = answer.json<{
     chains: { key: string; network: string; needs: string | null; faucetUrl: string | null }[];

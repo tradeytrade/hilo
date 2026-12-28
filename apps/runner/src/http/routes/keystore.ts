@@ -1,11 +1,9 @@
 import type { FastifyInstance } from "fastify";
-import { MAINNET_OFF } from "@hilo/chain";
 import { z } from "zod";
 import type { Keystore, KeystoreStatus } from "../../keystore/keystore";
 import { LIMIT_PRESETS, type LimitPreset } from "../../tx/mainnet-limits";
 import type { RunnerContext } from "../context";
 import { publishMainnet } from "./mainnet";
-import { RequestError } from "../errors";
 
 const Password = z.object({ password: z.string().min(1).max(1_024) });
 /** The mainnet vault's limits, chosen with it. Ignored for the development one. */
@@ -32,12 +30,7 @@ export function keystoreRoutes(app: FastifyInstance, ctx: RunnerContext): void {
     app,
     ctx,
     "/api/v1/keystore/mainnet",
-    () => {
-      if (vaults.mainnet === undefined) {
-        throw new RequestError(404, MAINNET_OFF);
-      }
-      return vaults.mainnet;
-    },
+    () => vaults.mainnet,
     (preset) => {
       limits.choose(preset);
       publishMainnet(ctx);
@@ -66,7 +59,7 @@ export function keystoreRoutes(app: FastifyInstance, ctx: RunnerContext): void {
   });
 }
 
-/** The same lifecycle for each vault, under its own path. `vault` throws while there is none. */
+/** The same lifecycle for each vault, under its own path. */
 function vaultRoutes(
   app: FastifyInstance,
   { hub }: RunnerContext,

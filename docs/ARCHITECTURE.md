@@ -14,7 +14,7 @@ or against a real EVM chain, with keys that never leave the machine.
 
 - Visual, Blueprint-style scripting: execution wires for ordering, typed data wires for values.
 - Safety first: `simulation → fork → testnet → mainnet`. Each mode is a strict superset of risk.
-  Mainnet stays off until it is turned on in Settings.
+  A new user starts in Simulation; after that, Hilo opens in the mode used last.
 - One engine, two hosts. The same interpreter runs in the browser (simulation) and in the runner
   (real chains), so what you simulate is what executes.
 - Every on-chain write is auditable: run → step → tx, with explorer links, persisted locally.
@@ -57,7 +57,7 @@ or against a real EVM chain, with keys that never leave the machine.
 │ steps, txs, journal, limits, settings                     │                    │
 └───────────────────────────────────────────────────────────┼────────────────────┘
                                                             ▼
-                     Anvil forks (local)  ·  testnets  ·  (mainnet, gated)
+                     Anvil forks (local)  ·  testnets  ·  mainnets
 ```
 
 ### Package dependency rules
@@ -213,8 +213,7 @@ are written for a human, e.g. _"Transfer › To is required: connect a Wallet or
 4. Data dependencies are acyclic (pure-node cycles are rejected).
 5. Impure outputs read downstream must come from a node that is guaranteed to have executed
    earlier on that path. Otherwise the result is a **warning** ("may be unset"), not an error.
-6. Mode-specific checks: on-chain nodes are allowed in simulation, but mainnet runs require
-   mainnet to be on.
+6. Mode-specific checks: some blocks are off on mainnet, and a wallet must belong to the vault of the mode.
 
 ---
 
@@ -495,7 +494,7 @@ The database `<dataDir>/hilo.db` uses WAL mode, with migrations via `drizzle-kit
 
 | Table                         | Purpose                                                                                                           |
 | ----------------------------- | ----------------------------------------------------------------------------------------------------------------- |
-| `settings`                    | key/value (limits, auto-lock, Telegram config without secrets, mainnet flags)                                     |
+| `settings`                    | key/value (limits, auto-lock, Telegram config without secrets, limits preset)                                     |
 | `wallets`                     | `id, index, address, label, created_at` (public data only)                                                        |
 | `scripts` / `script_versions` | current graph + autosave history (last N versions)                                                                |
 | `runs`                        | `id, script_id, mode, chain_id, trigger, status, started_at, finished_at, error`                                  |
@@ -526,10 +525,11 @@ zod validates all payloads, and the same schemas are shared with the editor clie
   `explorer`, `rpcEnvVar`, `sendRpcEnvVar` (MEV-protected, mainnet), `isTestnet`, `isMainnet`,
   and DEX deployment addresses. Chains are grouped into **networks** (Base, Arbitrum, Optimism, Polygon,
   BNB Chain, Ethereum, Solana), each with a fork, testnet and mainnet version where Hilo has one
-  (ADR-0024). Mainnets are used only while mainnet is on in Settings, and need a provider RPC to write
+  (ADR-0024). Mainnets need a provider RPC to write
   (`needsProvider`); a protected RPC, if set, is where they send (`sender()`, ADR-0028).
 - **Addresses** for Uniswap V3 and, on BNB Chain, PancakeSwap V3 (quoter, router, factory, wrapped
-  coin) are copied from each exchange's official deployment docs, with the source URL and access date recorded next to each
+  coin) are copied from each exchange's official deployment docs, with the source URL and access date
+  recorded next to each
   entry. On startup and in CI integration, `verifyDeployments()` checks `getCode(address) !== "0x"`
   for each one.
 - **DEX adapter interface:**
@@ -595,7 +595,7 @@ The full threat model goes in `docs/SECURITY.md` (Milestone 1 draft, extended in
 
 - other local processes and websites talking to the runner (token + Host/Origin + localhost bind)
 - key exfiltration via logs and API (boundary + leak tests)
-- accidental mainnet spend (off by default + own vault + limits)
+- accidental mainnet spend (own vault + own RPC + limits)
 - double-send (journal + same-bytes rebroadcast)
 - malicious tokens (safety check, exact approvals)
 - malicious graph JSON (zod, no eval)

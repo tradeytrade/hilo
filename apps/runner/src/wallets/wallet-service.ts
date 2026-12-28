@@ -1,5 +1,4 @@
-import { MAINNET_OFF } from "@hilo/chain";
-import type { ChainFamily, SolanaAddress, VaultKind } from "@hilo/graph";
+import { VAULT_KINDS, type ChainFamily, type SolanaAddress, type VaultKind } from "@hilo/graph";
 import { and, asc, eq, inArray, isNotNull, isNull, max } from "drizzle-orm";
 import type { Address } from "viem";
 import { randomUUID } from "node:crypto";
@@ -40,9 +39,8 @@ function cleanLabel(label: string): string {
 }
 
 /**
- * Wallets derived from the development seed and, while mainnet is on, from the mainnet seed. With
- * mainnet off its wallets are left out everywhere, as if they did not exist. The database holds
- * public data only.
+ * Wallets derived from the development seed and from the mainnet seed. The database holds public
+ * data only.
  */
 export class WalletService {
   constructor(
@@ -71,7 +69,7 @@ export class WalletService {
 
   /**
    * Every wallet ever derived from a vault, removed ones too: what the keystore checks that vault
-   * against. Answers for the mainnet vault even while mainnet is off.
+   * against.
    */
   everyWallet(vault: VaultKind): WalletRow[] {
     return [...this.#rows(false, [vault]), ...this.#rows(true, [vault])].map(withoutArchive);
@@ -79,7 +77,7 @@ export class WalletService {
 
   #rows(
     archived: boolean,
-    vaults: readonly VaultKind[] = this.vaults.kinds(),
+    vaults: readonly VaultKind[] = VAULT_KINDS,
   ): (WalletRow & { readonly archivedAt: number | null })[] {
     return this.db
       .select({
@@ -118,9 +116,6 @@ export class WalletService {
         409,
         `${removed.label} was removed from Hilo. Restore it under Wallets › Removed wallets to use it again.`,
       );
-    }
-    if (this.everyWallet("mainnet").some((wallet) => wallet.id === id)) {
-      throw new RequestError(409, `This is a mainnet wallet. ${MAINNET_OFF}`);
     }
     throw new RequestError(404, "There is no such wallet. Refresh the wallet list.");
   }

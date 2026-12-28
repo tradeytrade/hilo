@@ -30,8 +30,13 @@ describe("EVM networks (ADR-0024)", () => {
     if (base === undefined || testnet === undefined) {
       throw new Error("missing config");
     }
-    for (const unusable of [undefined, "", base.defaultUrl, "https://base-rpc.publicnode.com"]) {
-      expect(needsProvider(base, unusable)).toMatch(/^Base on mainnet needs BASE_RPC_URL in .env/);
+    for (const missing of [undefined, ""]) {
+      expect(needsProvider(base, missing)).toBe(
+        "Add BASE_RPC_URL to .env to use Base on mainnet, then restart Hilo.",
+      );
+    }
+    for (const unusable of [base.defaultUrl, "https://base-rpc.publicnode.com"]) {
+      expect(needsProvider(base, unusable)).toMatch(/^BASE_RPC_URL is a public RPC/);
     }
     expect(needsProvider(base, "https://base.provider.example/v2/key")).toBeUndefined();
     expect(needsProvider(testnet, undefined)).toBeUndefined();

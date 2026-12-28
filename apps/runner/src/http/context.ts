@@ -7,7 +7,6 @@ import type { ScriptStore } from "../db/script-store";
 import type { EventHub } from "../events/hub";
 import type { Keystore } from "../keystore/keystore";
 import type { Vaults } from "../keystore/vaults";
-import type { MainnetSwitch } from "../mainnet/mainnet-switch";
 import type { OnchainActions } from "../runs/onchain";
 import type { Notifier } from "../notify/telegram";
 import type { RunManager } from "../runs/run-manager";
@@ -32,7 +31,6 @@ export interface RunnerContext {
   readonly keystore: Keystore;
   /** Both vaults: what signs for a network, and whose password a request needs. */
   readonly vaults: Vaults;
-  readonly mainnet: MainnetSwitch;
   readonly wallets: WalletService;
   readonly scripts: ScriptStore;
   readonly chains: ChainClients;

@@ -1,6 +1,5 @@
 import { nativeToken } from "@hilo/graph";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { MAINNET_OFF } from "./mainnet-gate";
 import { ChainClients } from "./chain-clients";
 import { startAnvil, type AnvilInstance } from "./testing";
 
@@ -62,11 +61,5 @@ describe("chain clients against anvil", () => {
     await expect(clients.tokenInfo("anvil-base-fork", arbitrumUsdc)).rejects.toThrow(
       "It is USDC on Arbitrum. On Base fork, USDC is 0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913.",
     );
-  });
-
-  it("has no route to mainnet while it is off", async () => {
-    const clients = new ChainClients({});
-    await expect(clients.client("base")).rejects.toThrow(MAINNET_OFF);
-    await expect(clients.balanceOf(ACCOUNT, nativeToken("base"))).rejects.toThrow(MAINNET_OFF);
   });
 });

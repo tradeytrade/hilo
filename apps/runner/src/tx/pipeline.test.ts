@@ -174,8 +174,8 @@ describe("the pre-flight pipeline", () => {
       expect(runner.ctx.pipeline.store.list().map(evmTx)).toEqual([]);
     }
 
-    it("validate: mainnet, while it is off", async () => {
-      await refused(transfer(parseEther("0.1"), "base"), "validate", /^Mainnet is off/);
+    it("validate: a mainnet without an RPC in .env", async () => {
+      await refused(transfer(parseEther("0.1"), "base"), "validate", /^Add BASE_RPC_URL to .env/);
     });
 
     it("validate: the kill switch", async () => {

@@ -85,8 +85,7 @@ const MAINNETS = {
 } as const;
 
 /**
- * Networks the runner may talk to: local forks, testnets and, only while mainnet is on
- * (see `ChainClients.config`), mainnets. A fork's source is only read, by anvil. Sources of the
+ * Networks the runner may talk to: local forks, testnets and mainnets. A fork's source is only read, by anvil. Sources of the
  * public URLs, explorers and faucets: each network's docs, listed in ADR-0024; mainnet explorers as
  * in viem's chain definitions, checked on 2026-12-22.
  */
@@ -227,7 +226,9 @@ export function needsProvider(
   if (config.network !== "mainnet" || (url !== undefined && url !== "" && !isPublic(url))) {
     return undefined;
   }
-  return `${config.name} on mainnet needs ${config.envVar} in .env: a provider's URL with your own key. Public RPCs are used for reading only.`;
+  return url === undefined || url === ""
+    ? `Add ${config.envVar} to .env to use ${config.name} on mainnet, then restart Hilo.`
+    : `${config.envVar} is a public RPC, which cannot send. Set it to a provider's URL with your own key, then restart Hilo.`;
 }
 
 /** What to do when a fork does not answer. */

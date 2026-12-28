@@ -30,7 +30,7 @@ export function runPlace(mode: ExecutionMode, network: NetworkKey = DEFAULT_NETW
     case "simulation":
       return {
         short: "Simulation",
-        long: "Simulation in this browser (play money; nothing is sent to any chain)",
+        long: "Simulation in this browser (play money)",
         action: "Simulate",
         text,
       };
@@ -51,7 +51,7 @@ export function runPlace(mode: ExecutionMode, network: NetworkKey = DEFAULT_NETW
     case "mainnet":
       return {
         short: mainnetTag(network),
-        long: `Mainnet run in the runner, on ${name}, with real money`,
+        long: `Mainnet run in the runner, on ${name}`,
         action: `Run on ${name}`,
         text,
       };

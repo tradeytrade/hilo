@@ -12,28 +12,20 @@ A local, visual editor for Ethereum networks and Solana. Your keys stay on your 
   <a href="https://github.com/tradeytrade/hilo/actions/workflows/ci.yml"><img src="https://github.com/tradeytrade/hilo/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
   <a href="https://github.com/tradeytrade/hilo/actions/workflows/integration.yml"><img src="https://github.com/tradeytrade/hilo/actions/workflows/integration.yml/badge.svg?branch=main" alt="Integration tests"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="License: MIT"></a>
-  <img src="https://img.shields.io/badge/status-experimental-orange" alt="Status: experimental">
-  <img src="https://img.shields.io/badge/mainnet-use%20at%20your%20own%20risk-red" alt="Mainnet: use at your own risk">
 </p>
 
 ![The Hilo editor: a script that checks a token every hour and buys it only if it passes](docs/assets/editor.png)
 
-> [!WARNING]
-> **Hilo is experimental and has not been audited by an outside party.** It can send on mainnet, once you
-> turn that on. You use it **at your own risk, with no warranty** ([license](LICENSE)): what it sends is your
-> responsibility, and a transaction cannot be undone. Do not use it with money you cannot afford to lose.
-
 You drag blocks onto a canvas and connect them with wires: white wires set the order, colored wires
-carry values. Then you simulate the script, run it on a local copy of a network, and try it on a
-testnet. A small server on your computer, the runner, holds the keys and does the signing.
+carry values. Then you simulate the script, run it on a local copy of a network, and run it on a
+testnet or on mainnet. A small server on your computer, the runner, holds the keys and does the signing.
 
 ## Features
 
 - **43 blocks**: transfers, swaps, approvals, schedules, balance triggers, loops, branches, lists of
   wallets and tokens, Telegram messages and more ([all blocks](docs/NODES.md)).
 - **Eight templates**, such as Weekly DCA, Split Income, Safe Buy with Check and Sell All Holdings.
-- **Four modes**: simulation, local fork, testnet and mainnet (off until you turn it on in
-  Settings). The same script runs in each.
+- **Four modes**: simulation, local fork, testnet and mainnet. The same script runs in each.
 - **You see what you sign.** Every transaction is simulated first, and a dialog lists the wallet,
   recipient, amount, network and highest fee. Approving signs exactly that.
 - **Keys never leave the runner.** They are encrypted on disk with your password, and mainnet has a
@@ -56,6 +48,9 @@ testnet. A small server on your computer, the runner, holds the keys and does th
 | BNB Chain | yes        | BNB Testnet             | yes     | PancakeSwap V3             |
 | Ethereum  | no         | Sepolia                 | yes     | Uniswap V3                 |
 | Solana    | yes        | Devnet (transfers only) | yes     | Jupiter, pump.fun, Meteora |
+
+A first real transfer on Base mainnet has been confirmed. The other mainnets are tested on local forks. A
+network works on mainnet once its RPC is in `.env` ([setup](docs/SETUP.md#mainnet)).
 
 ## Quick start
 
@@ -102,7 +97,7 @@ flowchart LR
     runner --> forks
   end
   runner --> testnets["Testnets"]
-  runner -. "off by default" .-> mainnets["Mainnets"]
+  runner --> mainnets["Mainnets"]
 ```
 
 The editor never sees a key. Every on-chain write goes through one pipeline in the runner: check,
@@ -127,5 +122,6 @@ Bug reports and ideas are welcome: see [CONTRIBUTING](CONTRIBUTING.md). Report a
 
 ## License
 
-[MIT](LICENSE). Network logos and names belong to their owners and are not covered by it: see
+[MIT](LICENSE): you use Hilo at your own risk, without warranty. Network logos and names belong to their
+owners and are not covered by it: see
 [third-party notices](THIRD_PARTY_NOTICES.md).

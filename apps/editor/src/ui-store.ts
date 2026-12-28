@@ -1,4 +1,4 @@
-import type { ExecutionMode } from "@hilo/engine";
+import { EXECUTION_MODES, type ExecutionMode } from "@hilo/engine";
 import { create } from "zustand";
 import type { PinRef } from "./document/connections";
 import type { Point } from "./document/doc-store";
@@ -25,8 +25,28 @@ interface UiState {
   readonly notice: string | undefined;
 }
 
+const LAST_MODE = "hilo:last-mode";
+
+/** The mode used last in this browser; Simulation the first time. */
+export function lastMode(): ExecutionMode {
+  try {
+    const saved = localStorage.getItem(LAST_MODE);
+    return EXECUTION_MODES.find((mode) => mode === saved) ?? "simulation";
+  } catch {
+    return "simulation";
+  }
+}
+
+export function rememberMode(mode: ExecutionMode): void {
+  try {
+    localStorage.setItem(LAST_MODE, mode);
+  } catch {
+    // Only a convenience; storage may be blocked.
+  }
+}
+
 export const useUi = create<UiState>(() => ({
-  mode: "simulation",
+  mode: lastMode(),
   inspectorTab: "properties",
   consoleHeight: 150,
   quickAdd: undefined,

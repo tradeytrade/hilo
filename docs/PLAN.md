@@ -34,9 +34,10 @@ in a private repository, so older pull requests and commits are not here.
 **Next:** Part C (auto-signing rules, Review and resume) in its own PR, with caps that are suggested and
 can be removed (ADR-0028, amendment), and its own short review.
 
-**Mainnet sending was unlocked on 2026-12-27,** before Part C, by the owner's decision: on in Settings, one
-dialog per send, a limits preset. The send path runs on a local fork of every mainnet in CI, and
-`docs/reviews/m8-mainnet-review.md` says what was found and what forks cannot prove.
+**Mainnet is a normal mode,** always available (the owner, 2026-12-28): no switch, one dialog per send, a limits
+preset, and no warnings that only repeat the obvious. The owner confirmed a first real transfer on Base. The
+send path runs on a local fork of every mainnet in CI, and `docs/reviews/m8-mainnet-review.md` says what was
+found and what forks cannot prove.
 
 **How work is done** (the owner's standing rules):
 

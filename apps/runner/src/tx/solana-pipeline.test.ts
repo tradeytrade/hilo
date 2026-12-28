@@ -228,7 +228,9 @@ describe("the Solana pipeline", () => {
         instructions: [{ programAddress: address("ComputeBudget111111111111111111111111111111") }],
       }),
     ).rejects.toThrow(/compute budget/);
-    await expect(send({ ...transfer(), chainKey: "solana" })).rejects.toThrow(/^Mainnet is off/);
+    await expect(send({ ...transfer(), chainKey: "solana" })).rejects.toThrow(
+      /^Add SOLANA_MAINNET_RPC_URL to .env/,
+    );
     onAsk = () => {
       runner.ctx.emergency.press("test");
     };

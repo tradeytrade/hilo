@@ -58,7 +58,6 @@ export interface RunOptions {
   readonly triggerId: string;
   readonly mode: ExecutionMode;
   readonly host: CapabilityHost;
-  readonly mainnetEnabled?: boolean;
   /** Pass the journal of an interrupted run, with the same `runId`, to resume it. */
   readonly journal?: Journal;
   readonly killSwitch?: KillSwitch;
@@ -144,8 +143,8 @@ class GraphRun {
   }
 
   async execute(): Promise<RunResult> {
-    const { graph, registry, mode, mainnetEnabled = false } = this.#o;
-    const issues = validateGraph(graph, registry, { mode, mainnetEnabled });
+    const { graph, registry, mode } = this.#o;
+    const issues = validateGraph(graph, registry, { mode });
     const problems = issues.filter((issue) => issue.severity === "error");
     if (problems.length > 0) {
       this.#emit({ type: "run:invalid", issues });

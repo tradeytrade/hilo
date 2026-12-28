@@ -32,7 +32,7 @@ const codes = (walletId: string): string[] => issuesOf(script(walletId)).map(({ 
 describe("a block that names a wallet Hilo does not have", () => {
   beforeEach(() => {
     useRunner.setState({
-      connection: { state: "connected", version: "0.4.0", mainnetEnabled: false },
+      connection: { state: "connected", version: "0.4.0" },
       wallets: [MAIN],
       archivedWallets: [],
       walletsKnown: true,

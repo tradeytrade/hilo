@@ -29,9 +29,8 @@ test("mainnet: its own vault, marked everywhere, and nothing is sent", async ({ 
   const editor = new EditorPage(page);
   await editor.open(mainnetLink());
   const inspector = page.getByRole("complementary", { name: "Inspector" });
-  const band = page.getByRole("region", { name: "Mainnet" });
+  const lock = page.getByRole("button", { name: "Lock vaults" });
   const shot = (name: string) => page.screenshot({ path: `artifacts/track2/mainnet-${name}.png` });
-  await expect(band).toHaveCount(0);
 
   // The development vault first, as anyone would have.
   await inspector.getByRole("tab", { name: "Wallets" }).click();
@@ -39,17 +38,14 @@ test("mainnet: its own vault, marked everywhere, and nothing is sent", async ({ 
   await inspector.getByLabel("New wallet label").fill("Play");
   await inspector.getByRole("button", { name: "New wallet" }).click();
   await expect(inspector.getByRole("list", { name: "Wallets" })).toContainText("0x");
-  await expect(band).toHaveCount(0);
+  await expect(lock).toHaveCount(0);
 
-  // Mainnet: turned on in Settings, with one notice.
-  await expect(inspector.getByRole("radio", { name: "Mainnet" })).toHaveCount(0);
-  await page.getByRole("radio", { name: "Mainnet" }).click();
+  // Mainnet needs no switch. Settings says which networks are ready.
+  await page.getByRole("button", { name: "Settings" }).click();
   const settings = page.getByRole("dialog", { name: "Settings" });
-  await settings.getByRole("switch", { name: "Mainnet" }).click();
-  await expect(settings).toContainText("Mainnet moves real money");
+  await expect(settings).toContainText("BaseReady");
+  await expect(settings).toContainText("Add ARBITRUM_RPC_URL to .env");
   await shot("00-settings");
-  await settings.getByRole("button", { name: "Turn on mainnet" }).click();
-  await expect(settings).toContainText("Need an RPC");
   await settings.getByRole("button", { name: "Create your mainnet vault" }).click();
 
   // Its vault has a password of its own, and limits to choose.
@@ -62,8 +58,7 @@ test("mainnet: its own vault, marked everywhere, and nothing is sent", async ({ 
   await shot("01-create-vault");
   await inspector.getByRole("radio", { name: "Normal" }).check();
   await createVault(page, MAINNET_PASSWORD, "Create mainnet vault");
-  await expect(band).toContainText("MAINNET · real money");
-  await expect(band).toContainText("The mainnet vault is unlocked");
+  await expect(lock).toBeVisible();
   await expect(page).toHaveTitle(/^● MAINNET/);
   for (const label of ["Real", "Savings"]) {
     await inspector.getByLabel("New wallet label").fill(label);
@@ -80,10 +75,18 @@ test("mainnet: its own vault, marked everywhere, and nothing is sent", async ({ 
   await page.getByRole("radio", { name: "Mainnet" }).first().click();
   await page.getByRole("button", { name: /^Network: / }).click();
   await expect(page.getByRole("menuitemradio", { name: /Arbitrum/ })).toContainText(
-    "needs ARBITRUM_RPC_URL in .env",
+    "Add ARBITRUM_RPC_URL to .env",
   );
   await shot("03-networks");
   await page.keyboard.press("Escape");
+  // The top bar has room for Lock, on the widths it is used at.
+  for (const width of [1510, 1410, 1310, 1280, 1440]) {
+    await page.setViewportSize({ width, height: 800 });
+    const overflow = await page
+      .getByRole("banner")
+      .evaluate((header) => header.scrollWidth - header.clientWidth);
+    expect(overflow, `top bar at ${String(width)} px`).toBeLessThanOrEqual(0);
+  }
 
   // Blocks pick from the mainnet wallets only.
   await page.getByLabel("Import script file").setInputFiles({
@@ -151,12 +154,12 @@ test("mainnet: its own vault, marked everywhere, and nothing is sent", async ({ 
   await expect(dialog.getByRole("button", { name: "Approve and send" })).toBeEnabled();
   await shot("05-dialog");
 
-  // Turning mainnet off locks its vault and leaves Mainnet mode.
+  // A reload opens in the mode used last. Lock closes the vault from anywhere.
   await page.unroute("**/api/v1/confirmations");
   await page.reload();
-  await page.getByRole("button", { name: "Settings" }).click();
-  await settings.getByRole("switch", { name: "Mainnet" }).click();
-  await page.keyboard.press("Escape");
-  await expect(band).toHaveCount(0);
-  await expect(inspector.getByRole("radio", { name: "Mainnet" })).toHaveCount(0);
+  await expect(page.getByRole("radio", { name: "Mainnet" }).first()).toBeChecked();
+  await lock.click();
+  await expect(lock).toHaveCount(0);
+  await inspector.getByRole("tab", { name: "Wallets" }).click();
+  await expect(inspector).toContainText("The mainnet vault is locked");
 });

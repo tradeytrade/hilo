@@ -41,11 +41,8 @@ export function BackupWords({
             : "Write these 24 words on paper"}
         </p>
         <p className="text-xs text-muted">
-          {vault.kind === "mainnet"
-            ? "They hold real money and are not your development words: keep them apart. "
-            : ""}
-          They restore every wallet. Anyone with them can take the funds. Hilo shows them only now,
-          and again only with your password.
+          They restore every wallet, for anyone who has them. Hilo shows them again only with your
+          password.
         </p>
         <ol
           className="grid grid-cols-2 gap-1 font-mono text-xs select-none"

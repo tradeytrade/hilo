@@ -113,9 +113,7 @@ export function SpendingLimits(): ReactElement {
         {unlimited
           ? "No limits on mainnet: one click sends any amount. A limit you add here still counts."
           : "Tokens without a limit always ask for your vault password."}
-        {mainnet && !unlimited
-          ? " Each limit counts per wallet and per network, so several wallets can spend several times as much."
-          : ""}
+        {mainnet && !unlimited ? " Each limit counts per wallet and per network." : ""}
       </p>
       {editing ? (
         <LimitForm

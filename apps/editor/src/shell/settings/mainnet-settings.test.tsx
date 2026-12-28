@@ -17,12 +17,9 @@ const vault = (state: KeystoreStatus["state"]): KeystoreStatus => ({
   autoLockMinutes: 5,
 });
 const VIEW: MainnetView = {
-  mainnetEnabled: true,
-  mainnetNoticeSeen: true,
   mainnetKeystore: vault("none"),
   mainnetLimits: "careful",
 };
-const OFF: MainnetView = { ...VIEW, mainnetEnabled: false, mainnetKeystore: null };
 const chain = (key: string, needs: string | null) => ({
   key,
   name: key,
@@ -46,18 +43,15 @@ describe("Mainnet in Settings", () => {
         sent.push({ path: input as string, body: JSON.parse(init.body as string) as unknown });
         return Promise.resolve(Response.json(answer));
       }
-      return Promise.resolve(
-        Response.json({ wallets: [], chains: [chain("base", null), chain("bnb", "BNB_RPC_URL")] }),
-      );
+      return Promise.resolve(Response.json({}));
     });
     useUi.setState({ settings: true });
     useRunner.setState({
-      connection: { state: "connected", version: "1", mainnetEnabled: false },
-      mainnetKeystore: undefined,
-      mainnetNoticeSeen: false,
+      connection: { state: "connected", version: "1" },
+      mainnetKeystore: vault("none"),
       mainnetLimits: "careful",
       balanceChain: "anvil-base-fork",
-      chains: [],
+      chains: [chain("base", null), chain("bnb", "Add BNB_RPC_URL to .env.")],
     });
   });
   afterEach(() => {
@@ -67,37 +61,17 @@ describe("Mainnet in Settings", () => {
     useRunner.setState({ mainnetKeystore: undefined, chains: [] });
   });
 
-  it("shows its notice the first time only", async () => {
+  it("says which networks are ready, and which setting each other one needs", () => {
     render(<SettingsDialog />);
-    const user = userEvent.setup();
-    const toggle = screen.getByRole("switch", { name: "Mainnet" });
-    await user.click(toggle);
-    expect(screen.getByText(/Mainnet moves real money/)).toBeVisible();
-    expect(sent).toEqual([]);
-    await user.click(screen.getByRole("button", { name: "Turn on mainnet" }));
-    expect(await screen.findByRole("button", { name: "Create your mainnet vault" })).toBeVisible();
-    expect(toggle).toBeChecked();
-    expect(await screen.findByText(/^BNB Chain\. Set each/)).toBeVisible();
-    expect(screen.getByText("Base")).toBeVisible();
-
-    answer = OFF;
-    await user.click(toggle);
-    expect(toggle).not.toBeChecked();
-    answer = VIEW;
-    await user.click(toggle);
-    expect(screen.queryByText(/Mainnet moves real money/)).toBeNull();
-    expect(sent.map(({ body }) => body)).toEqual([
-      { enabled: true },
-      { enabled: false },
-      { enabled: true },
-    ]);
+    const networks = screen.getByLabelText("Networks");
+    expect(networks).toHaveTextContent("BaseReady");
+    expect(networks).toHaveTextContent("BNB ChainAdd BNB_RPC_URL to .env.");
+    expect(screen.queryByRole("switch")).toBeNull();
+    expect(screen.getByRole("button", { name: "Create your mainnet vault" })).toBeVisible();
   });
 
   it("changes the limits with the mainnet vault password", async () => {
-    useRunner.setState({
-      connection: { state: "connected", version: "1", mainnetEnabled: true },
-      mainnetKeystore: vault("locked"),
-    });
+    useRunner.setState({ mainnetKeystore: vault("locked") });
     render(<SettingsDialog />);
     const user = userEvent.setup();
     expect(screen.queryByLabelText("Password")).toBeNull();

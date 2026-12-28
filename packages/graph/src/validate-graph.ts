@@ -2,7 +2,7 @@ import { walletUses } from "./wallet-uses";
 import { findChain, vaultOfChain, type VaultKind } from "./chains";
 import { findFamilyConflicts, type WalletFamily } from "./families";
 import { connectionKind, listHint } from "./compatibility";
-import type { Graph, GraphEdge, GraphNode } from "./graph-schema";
+import type { Graph, GraphEdge } from "./graph-schema";
 import { guaranteedBefore } from "./guaranteed";
 import { indexGraph, type GraphIndex, type ResolvedNode } from "./graph-index";
 import { findForeignTokens } from "./move-network";
@@ -28,7 +28,6 @@ export type IssueCode =
   | "parallel-loop"
   | "bundle"
   | "duplicate-variable"
-  | "mainnet-disabled"
   | "mainnet-off"
   | "other-vault"
   | "mixed-families"
@@ -60,7 +59,6 @@ export interface ValidateOptions {
   /** The vault a wallet comes from; without it, wallets of the wrong vault go unnoticed. */
   readonly walletVault?: (id: string) => VaultKind | undefined;
   readonly mode?: "simulation" | "fork" | "testnet" | "mainnet";
-  readonly mainnetEnabled?: boolean;
 }
 
 /** Checks a graph and explains every problem in plain words. Errors block a run. */
@@ -200,7 +198,6 @@ export function validateGraph(
       }
     }
   }
-  checkMainnet(graph, options, add);
   return issues;
 }
 
@@ -555,25 +552,4 @@ function checkBundles(index: GraphIndex, reachable: ReadonlySet<string>, add: Ad
       }
     }
   }
-}
-
-function usesMainnet(node: GraphNode): boolean {
-  return [...Object.values(node.config), ...Object.values(node.literals)].some((value) => {
-    const key =
-      typeof value === "object" && value !== null && !Array.isArray(value) ? value.key : value;
-    return typeof key === "string" && findChain(key)?.network === "mainnet";
-  });
-}
-
-function checkMainnet(graph: Graph, options: ValidateOptions, add: Add): void {
-  if (options.mode !== "mainnet" || options.mainnetEnabled === true) {
-    return;
-  }
-  const node = graph.nodes.find(usesMainnet);
-  add({
-    severity: "error",
-    code: "mainnet-disabled",
-    message: "Mainnet is off. Turn it on in Settings.",
-    ...(node === undefined ? {} : { nodeId: node.id }),
-  });
 }
