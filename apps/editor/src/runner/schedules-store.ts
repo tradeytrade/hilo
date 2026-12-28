@@ -40,7 +40,7 @@ export interface ScheduleView {
   readonly triggerId: string;
   readonly cron: string;
   readonly timezone: string;
-  readonly mode: "fork" | "testnet";
+  readonly mode: "fork" | "testnet" | "mainnet";
   readonly network: NetworkKey;
   readonly watch?: {
     readonly address: string;
@@ -95,15 +95,6 @@ export async function createSchedule(
   await runnerFetch("/api/v1/schedules", {
     method: "POST",
     body: { scriptId, triggerId, grant, password, graph },
-  });
-  await loadSchedules();
-}
-
-/** Goes on with paused schedules: same expiry, and what is left of their budgets. */
-export async function resumeSchedules(ids: readonly string[], password: string): Promise<void> {
-  await runnerFetch("/api/v1/auto-signing/resume", {
-    method: "POST",
-    body: { vault: "development", schedules: ids, password },
   });
   await loadSchedules();
 }

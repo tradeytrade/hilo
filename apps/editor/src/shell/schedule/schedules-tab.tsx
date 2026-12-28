@@ -5,6 +5,7 @@ import {
   noExchangeMessage,
   requireNetwork,
   scaledCoins,
+  vaultOfNetwork,
   versionOf,
 } from "@hilo/graph";
 import { Button } from "@hilo/ui";
@@ -21,19 +22,23 @@ import {
   deleteSchedule,
   pauseSchedule,
   renewSchedule,
-  resumeSchedules,
   sendTestNotification,
   useSchedules,
   type GrantRequest,
   type ScheduleView,
 } from "../../runner/schedules-store";
 import { useUi } from "../../ui-store";
+import { resumePaused } from "../../runner/auto-signing-store";
+import { passwordOf } from "../../runner/vault-names";
+import { hoursText } from "../auto-signing/rule-text";
+import { useNow } from "../auto-signing/use-now";
+import { runsCovered } from "./runs-covered";
 import { describeSchedule } from "../../document/cron-presets";
 
 const FIELD = "h-8 w-full rounded-md border border-line bg-field px-2";
 const LABEL = "mb-1 block text-xs text-muted";
 const TRIGGERS = new Set(["trigger.schedule", "trigger.onBalanceChange"]);
-const HOURS = [1, 6, 12, 24, 72, 168] as const;
+const HOURS = [1, 6, 12, 24, 72, 168, 720] as const;
 
 const when = new Intl.DateTimeFormat("en-GB", {
   weekday: "short",
@@ -104,24 +109,22 @@ function ScheduleThisScript({ scheduled }: { scheduled: readonly ScheduleView[] 
   const network = scriptNetwork(doc);
   const { family } = requireNetwork(network);
   const allWallets = useRunner((state) => state.wallets);
-  // Schedules run on forks and testnets only for now (ADR-0028: mainnet ones need auto-signing).
-  const wallets = allWallets.filter(
-    (wallet) => wallet.family === family && wallet.vault === "development",
-  );
   const mode = useUi((state) => state.mode);
   const triggers = doc.nodes.filter((node) => TRIGGERS.has(node.type));
   const free = triggers.filter(
     (node) => !scheduled.some((s) => s.scriptId === doc.id && s.triggerId === node.id),
   );
   const [triggerId, setTriggerId] = useState("");
-  const versions = (["fork", "testnet"] as const).filter(
+  const versions = (["fork", "testnet", "mainnet"] as const).filter(
     (option) => versionOf(network, option) !== undefined,
   );
-  const [chosenVersion, setVersion] = useState<"fork" | "testnet">(
-    mode === "testnet" ? "testnet" : "fork",
+  const [chosenVersion, setVersion] = useState<ScheduleView["mode"]>(
+    mode === "simulation" ? "fork" : mode,
   );
   const version = versions.includes(chosenVersion) ? chosenVersion : "testnet";
   const chain = versionOf(network, version) ?? homeChain(network);
+  const vault = vaultOfNetwork(version);
+  const wallets = allWallets.filter((wallet) => wallet.family === family && wallet.vault === vault);
   const coin = nativeToken(chain).symbol;
   const exchange = exchangeOn(chain);
   const [walletId, setWalletId] = useState("");
@@ -138,10 +141,11 @@ function ScheduleThisScript({ scheduled }: { scheduled: readonly ScheduleView[] 
   const [ownWallets, setOwnWallets] = useState(true);
   const [others, setOthers] = useState("");
   const [swaps, setSwaps] = useState(false);
-  const [hours, setHours] = useState(24);
+  const [chosenHours, setHours] = useState<number>();
   const [password, setPassword] = useState("");
   const [problem, setProblem] = useState<string | undefined>();
   const [busy, setBusy] = useState(false);
+  const now = useNow();
 
   if (triggers.length === 0) {
     return (
@@ -161,6 +165,8 @@ function ScheduleThisScript({ scheduled }: { scheduled: readonly ScheduleView[] 
   }
   const chosenTrigger = free.find((node) => node.id === triggerId) ?? free[0];
   const chosenWallet = wallets.find((wallet) => wallet.id === walletId) ?? wallets[0];
+  const hours = chosenHours ?? (vault === "mainnet" ? 12 : 24);
+  const covered = runsCovered(chosenTrigger, now, hours);
 
   const submit = async (): Promise<void> => {
     if (chosenTrigger === undefined || chosenWallet === undefined) {
@@ -216,11 +222,6 @@ function ScheduleThisScript({ scheduled }: { scheduled: readonly ScheduleView[] 
             });
         }}
       >
-        {mode === "mainnet" && (
-          <p role="note" className="text-xs text-muted">
-            Schedules do not run on mainnet yet: choose a fork or testnet below.
-          </p>
-        )}
         <p className="text-xs text-muted">
           The runner signs this script&apos;s transactions without asking, within these limits,
           until the grant ends. Editing the script, locking the vault by hand, the kill switch or a
@@ -251,7 +252,7 @@ function ScheduleThisScript({ scheduled }: { scheduled: readonly ScheduleView[] 
               className={FIELD}
               value={version}
               onChange={(event) => {
-                setVersion(event.target.value as "fork" | "testnet");
+                setVersion(event.target.value as ScheduleView["mode"]);
               }}
             >
               {versions.map((option) => (
@@ -381,7 +382,7 @@ function ScheduleThisScript({ scheduled }: { scheduled: readonly ScheduleView[] 
           {exchange === undefined
             ? noExchangeMessage(chain)
             : family === "solana"
-              ? `It may swap through ${exchange} (on the fork)`
+              ? `It may swap through ${exchange}`
               : `It may swap on ${exchange} (and approve its router for the exact amount)`}
         </label>
         <div className="grid grid-cols-2 gap-2">
@@ -396,15 +397,13 @@ function ScheduleThisScript({ scheduled }: { scheduled: readonly ScheduleView[] 
             >
               {HOURS.map((value) => (
                 <option key={value} value={value}>
-                  {value < 24
-                    ? `${String(value)} h`
-                    : `${String(value / 24)} day${value === 24 ? "" : "s"}`}
+                  {hoursText(value)}
                 </option>
               ))}
             </select>
           </label>
           <label className="block">
-            <span className={LABEL}>Vault password</span>
+            <span className={LABEL}>{passwordOf(vault)}</span>
             <input
               type="password"
               autoComplete="current-password"
@@ -416,6 +415,16 @@ function ScheduleThisScript({ scheduled }: { scheduled: readonly ScheduleView[] 
             />
           </label>
         </div>
+        {covered !== undefined && (
+          <p
+            aria-label="Runs covered"
+            className={clsx("text-xs", covered.count < 2 ? "text-warn" : "text-muted")}
+          >
+            {covered.count === 0
+              ? `Covers no run: the next is on ${when.format(covered.next)}.`
+              : `Covers ${covered.more ? "more than " : ""}${String(covered.count)} run${covered.count === 1 ? "" : "s"}${covered.last === undefined ? "" : `, the last on ${when.format(covered.last)}`}.`}
+          </p>
+        )}
         {problem === undefined ? null : (
           <p role="alert" className="text-xs text-danger">
             {problem}
@@ -455,6 +464,8 @@ function ScheduleCard({ schedule }: { schedule: ScheduleView }): ReactElement {
   const watched = wallets.find((wallet) => wallet.address === schedule.watch?.address)?.label;
   const signer = wallets.find((wallet) => wallet.id === schedule.request.walletId)?.label;
   const active = schedule.state === "active";
+  const vault = vaultOfNetwork(schedule.mode);
+  const telegram = useSchedules((state) => state.telegram);
   const place = runPlace(schedule.mode, schedule.network);
   const what =
     schedule.kind === "cron"
@@ -487,6 +498,9 @@ function ScheduleCard({ schedule }: { schedule: ScheduleView }): ReactElement {
           </span>
         </span>
       </p>
+      {vault === "mainnet" && telegram === false && (
+        <p className="text-muted">No message is sent when it runs: Telegram is not set up.</p>
+      )}
       {!active && schedule.pausedReason !== undefined && (
         <p className="text-warn">{schedule.pausedReason}</p>
       )}
@@ -552,7 +566,7 @@ function ScheduleCard({ schedule }: { schedule: ScheduleView }): ReactElement {
               event.preventDefault();
               act(async () => {
                 if (schedule.resumable) {
-                  await resumeSchedules([schedule.id], password);
+                  await resumePaused(vault, { rules: [], schedules: [schedule.id] }, password);
                   return;
                 }
                 await saveNow();
@@ -561,7 +575,7 @@ function ScheduleCard({ schedule }: { schedule: ScheduleView }): ReactElement {
             }}
           >
             <label>
-              <span className={LABEL}>Vault password</span>
+              <span className={LABEL}>{passwordOf(vault)}</span>
               <input
                 type="password"
                 autoComplete="current-password"

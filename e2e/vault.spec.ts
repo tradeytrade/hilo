@@ -584,3 +584,98 @@ test("schedule a script: it runs on its own every minute, in the runner", async 
   await expect(inspector.getByText("Nothing is scheduled.")).toBeVisible();
   expect(editor.problems).toEqual([]);
 });
+
+test("auto-signing: a rule signs what it covers without asking, and asks above it", async ({
+  page,
+}) => {
+  const editor = new EditorPage(page);
+  await editor.open();
+  const token = await testSession();
+  const { wallets } = (await (
+    await page.request.get("/api/v1/wallets", { headers: { authorization: `Bearer ${token}` } })
+  ).json()) as { wallets: { id: string; label: string; address: string }[] };
+  const [main, savings] = ["Main", "Savings"].map((label) =>
+    wallets.find((wallet) => wallet.label === label),
+  );
+  const send = async (name: string, raw: string): Promise<void> => {
+    const amount = {
+      raw,
+      decimals: 18,
+      token: { chainId: 31337, address: "native", symbol: "ETH", decimals: 18 },
+    };
+    const script = {
+      schemaVersion: 1,
+      id: "scr_rule",
+      name,
+      settings: {},
+      nodes: [
+        { id: "s", type: "trigger.onRun", position: { x: 0, y: 0 } },
+        {
+          id: "t",
+          type: "action.transfer",
+          position: { x: 300, y: 0 },
+          literals: { from: main, to: savings, amount },
+        },
+      ],
+      edges: [{ id: "e1", from: { node: "s", pin: "exec" }, to: { node: "t", pin: "exec" } }],
+    };
+    await page.getByLabel("Import script file").setInputFiles({
+      name: "rule.json",
+      mimeType: "application/json",
+      buffer: Buffer.from(JSON.stringify(script)),
+    });
+    await expect(editor.nodes).toHaveCount(2);
+    await page.getByRole("radio", { name: /Fork/ }).click();
+    await page.getByRole("button", { name: "Run on Base fork", exact: true }).click();
+  };
+
+  const badge = page.getByRole("button", { name: /^(Auto-signing|Paused): / });
+  await expect(badge).toHaveCount(0);
+  await page.getByRole("button", { name: "Settings" }).click();
+  const settings = page.getByRole("dialog", { name: "Settings" });
+  await settings.getByRole("tab", { name: "Auto-signing" }).click();
+  await settings.getByRole("button", { name: "New rule" }).click();
+  const form = settings.getByRole("region", { name: "New rule" });
+  await form.getByLabel("Name").fill("Small sends");
+  await editor.shot("../track2/auto-01-form");
+  await form.getByLabel("Password").fill(PASSWORD);
+  await form.getByRole("button", { name: "Turn it on" }).click();
+  const card = settings.getByRole("listitem", { name: "Small sends" });
+  await expect(card).toContainText("On · ");
+  await editor.shot("../track2/auto-02-rules");
+  await page.keyboard.press("Escape");
+  await expect(badge).toHaveAccessibleName(/^Auto-signing: 1 rule, expires in/);
+
+  await send("Small", "5000000000000000");
+  await expect(editor.console).toContainText("Matched rule: Small sends");
+  await expect(editor.console).toContainText("■ Finished");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  const inspector = page.getByRole("complementary", { name: "Inspector" });
+  await inspector.getByRole("tab", { name: "History" }).click();
+  await expect(inspector.getByRole("region", { name: "Transactions" })).toContainText(
+    "Matched rule: Small sends",
+  );
+  await editor.shot("../track2/auto-03-signed");
+
+  // Above the rule's 0.01 ETH per transaction: the usual dialog.
+  await send("Bigger", "20000000000000000");
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toContainText("Send 0.02 ETH");
+  await dialog.getByRole("button", { name: "Decline" }).click();
+  await expect(dialog).toHaveCount(0);
+
+  await badge.click();
+  await expect(card).toContainText("Signed 1 in 24 h");
+  await settings.getByRole("button", { name: "Pause all" }).click();
+  const review = settings.getByRole("region", { name: "Review and resume" });
+  await expect(review.getByRole("checkbox", { name: /^Small sends/ })).toBeChecked();
+  await editor.shot("../track2/auto-04-paused");
+  await review.getByLabel("Password").fill(PASSWORD);
+  await review.getByRole("button", { name: "Resume" }).click();
+  await expect(card).toContainText("On · ");
+  await card.getByRole("button", { name: "Delete" }).click();
+  await expect(card).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(badge).toHaveCount(0);
+  expect(editor.problems).toEqual([]);
+});

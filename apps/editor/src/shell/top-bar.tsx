@@ -14,6 +14,7 @@ import { runPlace } from "../run/run-place";
 import { useRunStore } from "../run/run-store";
 import { lockVaults, useRunner } from "../runner/runner-store";
 import { useUi } from "../ui-store";
+import { AutoSigningBadge } from "./auto-signing/auto-signing-badge";
 import { KillSwitch } from "./kill-switch";
 import { Logo } from "./logo";
 import { MODE_INFO, networkAnswer } from "./modes";
@@ -92,7 +93,9 @@ function LockButton(): ReactElement | null {
       onClick={() => void lockVaults()}
     >
       <Lock className="size-3.5" aria-hidden="true" />
-      <span className="max-[1500px]:sr-only">Lock</span>
+      <span className="max-[1500px]:sr-only group-has-data-auto-signing:max-[1900px]:sr-only">
+        Lock
+      </span>
     </Button>
   ) : null;
 }
@@ -123,7 +126,7 @@ export function TopBar({ onRun, onStop }: TopBarProps): ReactElement {
           : undefined);
 
   return (
-    <header className="col-span-full flex min-w-0 items-center gap-2.5 border-b border-line bg-chrome px-3.5 max-[1100px]:gap-1.5 max-[1100px]:px-2">
+    <header className="group col-span-full flex min-w-0 items-center gap-2.5 border-b border-line bg-chrome px-3.5 max-[1100px]:gap-1.5 max-[1100px]:px-2">
       <Logo />
       <ScriptMenu />
       <div className="w-40 min-w-20 shrink">
@@ -185,7 +188,9 @@ export function TopBar({ onRun, onStop }: TopBarProps): ReactElement {
         className={clsx(
           "text-xs whitespace-nowrap",
           // A small window has no room for good news, but always shows a failure.
-          saveState === "failed" ? "text-danger" : "text-muted max-[1500px]:sr-only",
+          saveState === "failed"
+            ? "text-danger"
+            : "text-muted max-[1500px]:sr-only group-has-data-auto-signing:max-[1900px]:sr-only",
         )}
       >
         {SAVE_TEXT[saveState]}
@@ -193,7 +198,9 @@ export function TopBar({ onRun, onStop }: TopBarProps): ReactElement {
       </span>
       <Button title="Save (Ctrl+S)" onClick={() => void saveNow()}>
         <Save className="size-3.5" aria-hidden="true" />
-        <span className="max-[1400px]:sr-only">Save</span>
+        <span className="max-[1400px]:sr-only group-has-data-auto-signing:max-[1900px]:sr-only">
+          Save
+        </span>
       </Button>
       <Button
         variant="primary"
@@ -213,7 +220,10 @@ export function TopBar({ onRun, onStop }: TopBarProps): ReactElement {
           <span className="max-[1000px]:sr-only">{place.action}</span>
         ) : (
           <span>
-            Run<span className="max-[1300px]:sr-only">{place.action.slice("Run".length)}</span>
+            Run
+            <span className="max-[1300px]:sr-only group-has-data-auto-signing:max-[1500px]:sr-only">
+              {place.action.slice("Run".length)}
+            </span>
           </span>
         )}
       </Button>
@@ -223,8 +233,11 @@ export function TopBar({ onRun, onStop }: TopBarProps): ReactElement {
         onClick={onStop}
       >
         <Square className="size-3.5" aria-hidden="true" />
-        <span className="max-[1400px]:sr-only">Stop</span>
+        <span className="max-[1400px]:sr-only group-has-data-auto-signing:max-[1900px]:sr-only">
+          Stop
+        </span>
       </Button>
+      <AutoSigningBadge />
       <LockButton />
       <KillSwitch />
       <Button

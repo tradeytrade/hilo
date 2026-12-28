@@ -202,6 +202,8 @@ export interface TxView {
   readonly title: string;
   readonly lines: readonly (readonly [string, string])[];
   readonly explorer: string | null;
+  /** The rule that signed it without asking, if one did. */
+  readonly rule: string | null;
   readonly createdAt: number;
 }
 

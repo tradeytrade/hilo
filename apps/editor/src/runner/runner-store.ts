@@ -19,6 +19,7 @@ import {
   loadConfirmations,
   transactionChanged,
 } from "./confirm-store";
+import { loadRules } from "./auto-signing-store";
 import { runnerProvesSession } from "./runner-proof";
 import { loadSchedules } from "./schedules-store";
 import { claimSession, forgetSession, readSession, takePendingCode } from "./session";
@@ -154,6 +155,14 @@ export async function setMainnetLimits(preset: LimitPreset, password: string): P
   );
 }
 
+let rulesTimer: ReturnType<typeof setTimeout> | undefined;
+
+/** A batch charges its rule once per transaction: read the rules once, after the last. */
+function refreshRulesSoon(): void {
+  clearTimeout(rulesTimer);
+  rulesTimer = setTimeout(() => void loadRules().catch(() => undefined), 200);
+}
+
 /** Where something happened, for the console line about it. Nothing for an unknown network. */
 function placeOf(chain: string | undefined): [ExecutionMode?, NetworkKey?] {
   const found = chain === undefined ? undefined : findChain(chain);
@@ -212,6 +221,9 @@ async function openEvents(mine: number): Promise<void> {
         break;
       case "schedules":
         void loadSchedules().catch(() => undefined);
+        break;
+      case "auto-signing":
+        refreshRulesSoon();
         break;
       case "kill-switch":
         useRunner.setState({ killSwitch: message.state });

@@ -14,6 +14,8 @@ export interface QuickAddRequest {
 
 export type InspectorTab = "wallets" | "properties" | "history" | "schedules";
 
+export type SettingsPage = "mainnet" | "auto-signing";
+
 interface UiState {
   readonly mode: ExecutionMode;
   readonly inspectorTab: InspectorTab;
@@ -21,6 +23,7 @@ interface UiState {
   readonly quickAdd: QuickAddRequest | undefined;
   readonly cheatsheet: boolean;
   readonly settings: boolean;
+  readonly settingsPage: SettingsPage;
   /** Short message over the canvas, e.g. why a wire was refused. */
   readonly notice: string | undefined;
 }
@@ -52,6 +55,7 @@ export const useUi = create<UiState>(() => ({
   quickAdd: undefined,
   cheatsheet: false,
   settings: false,
+  settingsPage: "mainnet",
   notice: undefined,
 }));
 

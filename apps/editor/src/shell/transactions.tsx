@@ -108,6 +108,9 @@ export function Transactions(): ReactElement | null {
                   </a>
                 )}
               </div>
+              {tx.rule === null ? null : (
+                <p className="text-xs text-muted">Matched rule: {tx.rule}</p>
+              )}
               {actionable ? (
                 <div className="mt-1.5 flex gap-2">
                   <Button
