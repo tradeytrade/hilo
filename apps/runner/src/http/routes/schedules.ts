@@ -16,7 +16,7 @@ const Create = z.object({
   password: Password,
   graph: Shown,
 });
-const Resume = z.object({ password: Password, grant: GrantRequest.optional(), graph: Shown });
+const Renew = z.object({ password: Password, grant: GrantRequest.optional(), graph: Shown });
 
 /** The behavior hash of the script the editor sent. */
 function shownHash(graph: unknown): string {
@@ -28,7 +28,7 @@ function shownHash(graph: unknown): string {
 }
 
 /**
- * Schedules and their grants (ADR-0019). Creating or resuming one needs the vault password: it
+ * Schedules and their grants (ADR-0019). Creating or renewing one needs the vault password: it
  * lets the runner sign that script's transactions, within the grant, while nobody is there.
  * Pausing and deleting need only a session: stopping is always easy.
  */
@@ -48,9 +48,9 @@ export function scheduleRoutes(app: FastifyInstance, ctx: RunnerContext): void {
     );
   });
 
-  app.post<{ Params: { id: string } }>("/api/v1/schedules/:id/resume", async (request) => {
-    const body = Resume.parse(request.body);
-    return scheduler.resume(request.params.id, body.password, shownHash(body.graph), body.grant);
+  app.post<{ Params: { id: string } }>("/api/v1/schedules/:id/renew", async (request) => {
+    const body = Renew.parse(request.body);
+    return scheduler.renew(request.params.id, body.password, shownHash(body.graph), body.grant);
   });
 
   app.post<{ Params: { id: string } }>("/api/v1/schedules/:id/pause", (request) =>

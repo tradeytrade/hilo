@@ -109,3 +109,35 @@ export const spendLedger = sqliteTable("spend_ledger", {
   amount: text("amount").notNull(),
   at: integer("at").notNull(),
 });
+
+/**
+ * What may be signed without asking (ADR-0028 §C): the grants of schedules, and the owner's rules.
+ * Never a key: those are in the keystore's memory only, so after a restart every one is paused.
+ */
+export const policies = sqliteTable("policies", {
+  id: text("id").primaryKey(),
+  kind: text("kind", { enum: ["schedule", "rule"] }).notNull(),
+  vault: text("vault", { enum: [...VAULT_KINDS] }).notNull(),
+  state: text("state", { enum: ["active", "paused", "expired"] }).notNull(),
+  /** Why it is paused. */
+  reason: text("reason"),
+  /** What it allows, as JSON (bigints as decimal strings). */
+  definition: text("definition").notNull(),
+  startedAt: integer("started_at").notNull(),
+  expiresAt: integer("expires_at").notNull(),
+  /** How many warnings of its expiry were sent. */
+  warned: integer("warned").notNull().default(0),
+});
+
+/** What was signed under each policy: its caps count from here, so a restart resets nothing. */
+export const policySpends = sqliteTable("policy_spends", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  policyId: text("policy_id").notNull(),
+  chain: text("chain").notNull(),
+  /** `native`, or a token address (lowercase on EVM) or mint. */
+  token: text("token").notNull(),
+  amount: text("amount").notNull(),
+  /** What its whole transaction was worth, in millionths of a dollar, where a cap counts them. */
+  microUsd: text("micro_usd"),
+  at: integer("at").notNull(),
+});

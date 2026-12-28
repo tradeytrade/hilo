@@ -92,6 +92,11 @@ export class ConfirmationBroker {
     return issueAuthorization(digest, "granted", undefined, grantId);
   }
 
+  /** The same for a transaction that one of the owner's rules covers (ADR-0028 §C3). */
+  authorizePolicy(digest: string, ruleId: string): Authorization {
+    return issueAuthorization(digest, "policy", undefined, ruleId);
+  }
+
   /** A plain yes/no (the Require Confirmation block). Nothing is signed with it. */
   async ask(request: {
     readonly runId: string | undefined;

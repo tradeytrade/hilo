@@ -9,7 +9,7 @@ import {
   type ChainInfo,
   type VaultKind,
 } from "@hilo/graph";
-import { isAddress, keccak256, maxUint256, type Address, type Hex } from "viem";
+import { isAddress, keccak256, type Address, type Hex } from "viem";
 import type { Vaults } from "../keystore/vaults";
 import { digestOf, type ApprovedFields, type Authorization } from "./authorization";
 import type { ConfirmationBroker } from "./confirmations";
@@ -26,7 +26,11 @@ import {
   type TxRow,
   type TxState,
   type TxStore,
+  type TxSummary,
 } from "./tx-store";
+import { UNLIMITED } from "../policies/facts";
+import type { RuleGate } from "../policies/rule-gate";
+import type { Permit } from "../policies/rules";
 import type { Grants } from "../schedules/grants";
 
 /** The pipeline's stages, in order (ARCHITECTURE §6.4). */
@@ -157,6 +161,8 @@ export interface PipelineOptions extends MainnetGate {
   readonly onChange?: (id: string) => void;
   /** Schedule grants: a run bound to one signs within it, without asking (ADR-0019). */
   readonly grants?: Grants;
+  /** The owner's rules: what one covers is signed without asking (ADR-0028 §C). */
+  readonly rules?: RuleGate;
 }
 
 /**
@@ -187,8 +193,6 @@ interface Landed {
   readonly tx: EvmTxRow;
   readonly receipt: Receipt;
 }
-
-const UNLIMITED = maxUint256 / 2n;
 
 function evmRow(row: TxRow | undefined): EvmTxRow | undefined {
   return row === undefined ? undefined : evmTx(row);
@@ -250,6 +254,34 @@ export function vaultRefusal(
   return wallet.vault === needed
     ? undefined
     : `${wallet.label} is a ${wallet.vault} wallet, and ${chain.name} needs a ${needed} one. Nothing was sent.`;
+}
+
+/** Kept with the transaction, so the history always says which rule signed it. */
+export function withRule(summary: TxSummary, permit: Permit | undefined): TxSummary {
+  return permit === undefined
+    ? summary
+    : {
+        ...summary,
+        lines: [...summary.lines, ["Matched rule", permit.name]],
+        meta: { ...summary.meta, rule: permit.id },
+      };
+}
+
+export function sayRule(origin: Pick<Origin, "report">, permit: Permit | undefined): void {
+  if (permit !== undefined) {
+    origin.report?.note?.(`Matched rule: ${permit.name}`);
+  }
+}
+
+function ruleStopped({ name }: Permit): string {
+  return `The rule "${name}" was changed or stopped before this was signed, so nothing was sent. Run it again.`;
+}
+
+/** It was charged before this wallet's turn came: the rule may have been paused or changed since. */
+export function assertStands(permit: Permit | undefined): void {
+  if (permit?.stands() === false) {
+    throw new PreflightError("confirm", "rejected", ruleStopped(permit));
+  }
 }
 
 /** "0.01 POL": an amount of the network's own coin. */
@@ -381,52 +413,62 @@ export class TxPipeline {
       maxFeePerGas: fees.maxFeePerGas,
       maxPriorityFeePerGas: fees.maxPriorityFeePerGas,
     };
+    const digest = digestOf(fields);
+    const above = this.#limits(intent, chainId, maxFee, true);
     const grantId = this.#o.grants?.grantIdOf(origin.runId);
-    if (grantId !== undefined) {
-      // Nobody is there to type the password, and nothing outside the grant may be signed.
-      if (stepUp !== undefined) {
-        throw new PreflightError(
-          "limits",
-          "rejected",
-          `${stepUp} A scheduled run cannot ask for your vault password, so nothing was sent. Raise the limit or run the script yourself.`,
-        );
-      }
-      const refusal = this.#o.grants?.refusal(grantId, intent, counted(intent), maxFee);
-      if (refusal !== undefined) {
-        throw new PreflightError("confirm", "rejected", refusal);
-      }
+    const refusal =
+      grantId === undefined
+        ? undefined
+        : above === undefined
+          ? this.#o.grants?.refusal(grantId, intent, counted(intent), maxFee)
+          : `${above} A scheduled run cannot ask for your vault password, so nothing was sent. Raise the limit or run the script yourself.`;
+    // A scheduled run uses its own grant first; what that does not cover, a rule may.
+    const asked =
+      grantId !== undefined && refusal === undefined
+        ? undefined
+        : await this.#o.rules?.evm(origin.runId, intent, maxFee, above !== undefined);
+    const permit = asked?.permit;
+    if (refusal !== undefined && permit === undefined) {
+      // Nobody is there to ask, and nothing outside the grant may be signed.
+      throw new PreflightError(above === undefined ? "confirm" : "limits", "rejected", refusal);
     }
     const authorization =
-      grantId === undefined
-        ? await this.#o.broker.authorize({
-            runId: origin.runId,
-            chain: intent.chainKey,
-            title: intent.title,
-            lines: [
-              ...intent.lines,
-              ["Network fee (at most)", coins(intent.chainKey, maxFee)],
-              ...this.#sentThrough(intent.chainKey),
-              ["Simulation", "Succeeded"],
-            ],
-            digest: digestOf(fields),
-            stepUp,
-            signal: origin.signal,
-          })
-        : this.#o.broker.authorizeGranted(digestOf(fields), grantId);
+      permit !== undefined
+        ? this.#o.broker.authorizePolicy(digest, permit.id)
+        : grantId === undefined
+          ? await this.#o.broker.authorize({
+              runId: origin.runId,
+              chain: intent.chainKey,
+              title: intent.title,
+              lines: [
+                ...intent.lines,
+                ["Network fee (at most)", coins(intent.chainKey, maxFee)],
+                ...this.#sentThrough(intent.chainKey),
+                ["Simulation", "Succeeded"],
+                ...(asked?.note === undefined ? [] : [["Auto-signing", asked.note] as const]),
+              ],
+              digest,
+              stepUp,
+              signal: origin.signal,
+            })
+          : this.#o.broker.authorizeGranted(digest, grantId);
     if (authorization === undefined) {
       throw new PreflightError("confirm", "rejected", "Not approved, so nothing was sent.");
     }
 
-    const row = await this.#o.nonces.withNext(
-      intent.chainKey,
-      chainId,
-      call.from,
-      async (nonce) => {
+    let signedIt = false;
+    const row = await this.#o.nonces
+      .withNext(intent.chainKey, chainId, call.from, async (nonce) => {
         // Again, under this wallet's lock: other sends may have been approved while the dialog
         // was open, and only now is the ledger certain until this one is recorded.
-        this.#limitsStill(authorization, this.#limits(intent, chainId, maxFee));
+        this.#limitsStill(
+          authorization,
+          this.#limits(intent, chainId, maxFee, authorization.grantId !== undefined),
+          permit,
+        );
         await this.#simulateAgain(intent.chainKey, call);
-        if (grantId !== undefined) {
+        assertStands(permit);
+        if (grantId !== undefined && permit === undefined) {
           try {
             this.#o.grants?.use(grantId, intent, counted(intent), maxFee);
           } catch (error) {
@@ -451,6 +493,7 @@ export class TxPipeline {
           maxFeePerGas: fees.maxFeePerGas,
           maxPriorityFeePerGas: fees.maxPriorityFeePerGas,
         });
+        signedIt = true;
         this.#trace("journal");
         const signed = store.recordSigned({
           runId: origin.runId,
@@ -473,20 +516,29 @@ export class TxPipeline {
             maxPriorityFeePerGas: fees.maxPriorityFeePerGas.toString(),
             ...(dataFee === 0n ? {} : { dataFee: dataFee.toString() }),
           },
-          summary: {
-            title: intent.title,
-            lines: intent.lines,
-            ...(intent.meta === undefined ? {} : { meta: intent.meta }),
-          },
+          summary: withRule(
+            {
+              title: intent.title,
+              lines: intent.lines,
+              ...(intent.meta === undefined ? {} : { meta: intent.meta }),
+            },
+            permit,
+          ),
           replaces: undefined,
           spends: [...counted(intent), { token: "native", amount: maxFee }],
         });
         this.#trace("broadcast");
         await this.#broadcast(signed, true);
         origin.report?.submitted(signed);
+        sayRule(origin, permit);
         return signed;
-      },
-    );
+      })
+      .catch((error: unknown) => {
+        if (!signedIt) {
+          permit?.release();
+        }
+        throw error;
+      });
     return this.settle(row.id, origin);
   }
 
@@ -945,13 +997,19 @@ export class TxPipeline {
     }
   }
 
-  #limits(intent: WriteIntent, chainId: number, maxFee: bigint): string | undefined {
+  #limits(
+    intent: WriteIntent,
+    chainId: number,
+    maxFee: bigint,
+    preauthorized = false,
+  ): string | undefined {
     if (intent.approval !== undefined && intent.approval.amount >= UNLIMITED) {
       return "This approval is unlimited: the spender could take every token of this kind.";
     }
     const checked = [...intent.spends, ...(intent.approval === undefined ? [] : [intent.approval])];
     return this.#o.limits.check(intent.wallet.address, chainId, checked, intent.describe, {
       fee: { amount: maxFee, text: coins(intent.chainKey, maxFee) },
+      preauthorized,
     }).stepUp;
   }
 
@@ -984,8 +1042,9 @@ export class TxPipeline {
   }
 
   /** Refuses to sign when the limits now need the password but the approval was only a click. */
-  #limitsStill(authorization: Authorization, stepUp: string | undefined): void {
-    if (stepUp !== undefined && authorization.level !== "step-up") {
+  #limitsStill(authorization: Authorization, stepUp: string | undefined, permit?: Permit): void {
+    const overridden = permit?.overridesLimits === true;
+    if (stepUp !== undefined && authorization.level !== "step-up" && !overridden) {
       throw new PreflightError(
         "limits",
         "rejected",

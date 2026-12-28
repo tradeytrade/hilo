@@ -32,9 +32,9 @@ export function digestOf(fields: ApprovedFields): string {
 
 /**
  * How the user allowed it: a click, a click plus the vault password, or earlier, with a schedule's
- * grant (ADR-0019), which names the grant whose key signs it.
+ * grant (ADR-0019) or with a rule (ADR-0028 §C), which is named and whose key signs it.
  */
-export type AuthorizationLevel = "confirm" | "step-up" | "granted";
+export type AuthorizationLevel = "confirm" | "step-up" | "granted" | "policy";
 
 /** Only authorizations issued here are accepted, so a look-alike object is refused. */
 const issued = new WeakSet<object>();
@@ -64,14 +64,14 @@ export class Authorization {
     readonly level: AuthorizationLevel,
     /** Set for replacements (Speed up / Cancel), which must reuse their original's nonce. */
     readonly nonce: number | undefined,
-    /** For `granted`: the grant whose key signs. */
+    /** For `granted` and `policy`: the grant or rule whose key signs. */
     readonly grantId: string | undefined,
   ) {}
 
   static {
     mint = (digest, level, nonce, grantId) => {
-      if ((level === "granted") !== (grantId !== undefined)) {
-        throw new Error("A granted authorization names its grant, and only it does.");
+      if ((level === "granted" || level === "policy") !== (grantId !== undefined)) {
+        throw new Error("A granted authorization names its grant or rule, and only it does.");
       }
       const authorization = new Authorization(digest, level, nonce, grantId);
       issued.add(authorization);

@@ -1,7 +1,7 @@
 import type { TokenAccount } from "@hilo/chain";
 import { GraphSchema, type SolanaAddress } from "@hilo/graph";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { startTestRunner, type TestRunner } from "../testing/runner";
+import { startTestRunner, TEST_PASSWORD, type TestRunner } from "../testing/runner";
 import type { TxRow } from "../tx/tx-store";
 import {
   WalletChecker,
@@ -109,6 +109,19 @@ describe("removing wallets (ADR-0025)", () => {
       "ethereum",
     ]);
     expect(checkedChains("solana")).toEqual(["solana-devnet", "solana"]);
+  });
+
+  it("wipes the removed wallet's key from the rules that held it, and no other", async () => {
+    const [main, spare] = two();
+    const { ruleService, keystore } = runner.ctx;
+    const { id } = await ruleService.everything(
+      { vault: "development", overrideLimits: false, hours: 24 },
+      TEST_PASSWORD,
+    );
+    expect(keystore.holdsGrant(id, spare.address)).toBe(true);
+    expect(await runner.ctx.removals.remove(spare.id)).toMatchObject({ removed: true });
+    expect(keystore.holdsGrant(id, spare.address)).toBe(false);
+    expect(keystore.holdsGrant(id, main.address)).toBe(true);
   });
 
   it("removes an empty wallet, keeps its index unused, and restores it as it was", async () => {

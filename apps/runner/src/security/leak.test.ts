@@ -419,13 +419,54 @@ describe("no key material leaks", () => {
     });
     const scheduleId = (schedule.json as { id: string }).id;
     await call("POST", `/api/v1/schedules/${scheduleId}/pause`);
-    await call("POST", `/api/v1/schedules/${scheduleId}/resume`, {
+    await call("POST", `/api/v1/schedules/${scheduleId}/renew`, {
       body: { password: `${PASSWORD}x`, graph: weekly },
     });
-    await call("POST", `/api/v1/schedules/${scheduleId}/resume`, {
+    await call("POST", `/api/v1/schedules/${scheduleId}/renew`, {
       body: { password: PASSWORD, graph: weekly },
     });
+    await call("POST", `/api/v1/schedules/${scheduleId}/pause`);
+    for (const password of [`${PASSWORD}x`, PASSWORD]) {
+      await call("POST", "/api/v1/auto-signing/resume", {
+        body: { vault: "development", schedules: [scheduleId], password },
+      });
+    }
     await call("DELETE", `/api/v1/schedules/${scheduleId}`);
+    // The owner's rules: made, changed, renewed and resumed, with the wrong password first.
+    const rule = {
+      name: "Pay myself",
+      vault: "development",
+      networks: ["anvil-base-fork"],
+      wallets: [main.id],
+      actions: ["transfer"],
+      anyToken: false,
+      caps: [
+        { chain: "anvil-base-fork", token: "native", perTx: "0.01", perDay: "0.02", total: "0.03" },
+      ],
+      recipients: { any: false, ownWallets: true, addresses: [] },
+      scripts: "any",
+      overrideLimits: false,
+      hours: 24,
+    };
+    const rules = "/api/v1/auto-signing/rules";
+    await call("POST", rules, { body: { rule, password: `${PASSWORD}x` } });
+    const saved = await call("POST", rules, { body: { rule, password: PASSWORD } });
+    const ruleId = (saved.json as { id: string }).id;
+    for (const password of [`${PASSWORD}x`, PASSWORD]) {
+      await call("PUT", `${rules}/${ruleId}`, { body: { rule, password } });
+      await call("POST", `${rules}/${ruleId}/renew`, { body: { hours: 24, password } });
+      await call("POST", "/api/v1/auto-signing/everything", {
+        body: { vault: "development", overrideLimits: false, hours: 24, password },
+      });
+    }
+    await call("GET", "/api/v1/auto-signing");
+    await call("POST", `${rules}/${ruleId}/pause`);
+    await call("POST", "/api/v1/auto-signing/resume", {
+      body: { vault: "development", rules: [ruleId], password: PASSWORD },
+    });
+    await call("POST", "/api/v1/auto-signing/pause-all");
+    await call("DELETE", `${rules}/${ruleId}`);
+    await call("DELETE", `${rules}/everything-development`);
     await call("POST", "/api/v1/schedules/nope/pause");
     await call("DELETE", "/api/v1/schedules/nope");
     await call("POST", "/api/v1/approvals/revoke", {
@@ -604,13 +645,17 @@ describe("no key material leaks", () => {
     expect(statusOf("POST /api/v1/keystore/mainnet/create")).toEqual([400, 409, 200]);
     expect(statusOf("POST /api/v1/keystore/mainnet/reveal")).toEqual([401, 200]);
     expect(statusOf("POST /api/v1/keystore/mainnet/unlock")).toEqual([401, 200]);
-    // A schedule (and its grant) needs the password, to be created and to be granted again.
+    // A schedule (and its grant) needs the password, to be created, renewed and resumed.
     // Without the script the editor shows: 400.
     expect(statusOf("POST /api/v1/schedules")).toEqual([400, 401, 200]);
-    const resumes = exchanges.filter(({ route }) =>
-      /^POST \/api\/v1\/schedules\/[0-9a-f-]{36}\/resume$/.test(route),
+    const renewals = exchanges.filter(({ route }) =>
+      /^POST \/api\/v1\/schedules\/[0-9a-f-]{36}\/renew$/.test(route),
     );
-    expect(resumes.map(({ status }) => status)).toEqual([401, 200]);
+    expect(renewals.map(({ status }) => status)).toEqual([401, 200]);
+    expect(statusOf("POST /api/v1/auto-signing/resume")).toEqual([401, 200, 200]);
+    // So does anything that lets a rule sign.
+    expect(statusOf("POST /api/v1/auto-signing/rules")).toEqual([401, 200]);
+    expect(statusOf("POST /api/v1/auto-signing/everything")).toEqual([401, 200]);
     // Removing one too; a second removal finds nothing.
     expect(statusOf("DELETE /api/v1/limits")).toEqual([401, 200, 404]);
     // Ending the other sessions needs the password too.

@@ -31,6 +31,12 @@ import { KitSolanaTxChain, type SolanaTxChain } from "./tx/solana-tx-chain";
 import { ViemTxChain, type TxChain } from "./tx/tx-chain";
 import { TxStore } from "./tx/tx-store";
 import { EmergencyStop } from "./safety/emergency-stop";
+import { Policies } from "./policies/policies";
+import { RuleGate } from "./policies/rule-gate";
+import { RuleService } from "./policies/rule-service";
+import { Rules } from "./policies/rules";
+import { PolicyNews } from "./policies/policy-news";
+import { walletsOfPolicy } from "./policies/policy-wallets";
 import { Grants } from "./schedules/grants";
 import { Scheduler } from "./schedules/scheduler";
 import { TokenSafety } from "./safety/token-safety";
@@ -41,6 +47,7 @@ import { MeteoraProvider } from "./tokens/meteora-provider";
 import { NativeProvider } from "./tokens/native-provider";
 import { PumpLaunchpad } from "./tokens/pump-launchpad";
 import { PumpProvider } from "./tokens/pump-provider";
+import { Dollars } from "./prices/dollars";
 import { SolanaPrices } from "./prices/solana-prices";
 import { SwapRouter } from "./tokens/swap-router";
 import { TokenActions } from "./tokens/token-actions";
@@ -69,6 +76,8 @@ export function createContext(
     readonly pollMs?: number;
     /** Tests replace Telegram. */
     readonly notifier?: Notifier;
+    /** Tests replace the dollar prices. */
+    readonly dollars?: Pick<Dollars, "valueOf">;
   } = {},
 ): CreatedContext {
   const dir = ensureDataDir(config.dataDir);
@@ -85,8 +94,8 @@ export function createContext(
     opensOther: (password) => mainnetKeystore.opensWith(password),
     onLock: (reason) => {
       if (reason === "manual") {
-        // The keystore already wiped the keys; this ends the records and pauses the schedules.
-        grants.endAll("The vault was locked by hand.");
+        // The keystore already wiped the keys; this pauses the grants and their schedules.
+        policies.pauseAll("The vault was locked by hand.", "development");
       }
       hub.broadcast({ type: "keystore", status: keystore.status() });
     },
@@ -99,18 +108,29 @@ export function createContext(
     knownWallets: () => savedWallets("mainnet"),
     otherWallets: () => savedWallets("development"),
     opensOther: (password) => keystore.opensWith(password),
-    onLock: () => {
+    onLock: (reason) => {
+      if (reason === "manual") {
+        policies.pauseAll("The vault was locked by hand.", "mainnet");
+      }
       hub.broadcast({ type: "keystore", status: mainnetKeystore.status() });
     },
     ...keystoreOptions,
     kind: "mainnet",
   });
   const vaults: Vaults = new Vaults(keystore, mainnetKeystore);
-  const grants = new Grants(keystore);
   const scripts = new ScriptStore(db);
   const wallets = new WalletService(db, vaults, () => {
     hub.broadcast({ type: "wallets" });
   });
+  const policies = new Policies(
+    vaults,
+    db,
+    (policy) => walletsOfPolicy(policy, wallets),
+    () => {
+      hub.broadcast({ type: "auto-signing" });
+    },
+  );
+  const grants = new Grants(policies);
   savedWallets = (kind) => wallets.everyWallet(kind);
   const chains = new ChainClients(env);
   const solana = new SolanaClients(env);
@@ -128,7 +148,36 @@ export function createContext(
   // The pipeline and the runs share one kill switch.
   const killSwitch = new KillSwitch();
   killSwitch.onTrip(() => {
-    grants.endAll(`The kill switch is on: ${killSwitch.reason ?? "pressed"}.`);
+    policies.pauseAll(`The kill switch is on: ${killSwitch.reason ?? "pressed"}.`);
+  });
+  const rules = new Rules(
+    policies,
+    (vault) =>
+      new Set(
+        wallets
+          .inVault(vault)
+          .map(({ family, address }) => (family === "evm" ? address.toLowerCase() : address)),
+      ),
+  );
+  const ruleGate = new RuleGate(rules, {
+    scriptOf: (runId) => runs.scriptOf(runId),
+    routerOf: (key) =>
+      chains.dex(key).then(
+        ({ router: address }) => address,
+        () => undefined,
+      ),
+    dollars: {
+      valueOf: (key, amounts) => (txOptions.dollars ?? dollars).valueOf(key, amounts),
+    },
+  });
+  const ruleService = new RuleService({
+    policies,
+    rules,
+    wallets,
+    scripts,
+    chains,
+    solana,
+    killSwitch,
   });
   const pipeline = new TxPipeline({
     vaults,
@@ -143,6 +192,7 @@ export function createContext(
     killSwitch,
     writeProblem: (key) => chains.writeProblem(key),
     grants,
+    rules: ruleGate,
     wallets: (id) => {
       try {
         return walletOf(id);
@@ -164,6 +214,7 @@ export function createContext(
     killSwitch,
     writeProblem: (key) => solana.writeProblem(key),
     grants,
+    rules: ruleGate,
     ...(txOptions.pollMs === undefined ? {} : { pollMs: txOptions.pollMs }),
     onChange: (id) => {
       // Money moved: the panel's kept balances are out of date.
@@ -186,6 +237,7 @@ export function createContext(
     jupiter,
     launch: (chainKey, token) => router.launch(chainKey, token),
   });
+  const dollars: Dollars = new Dollars({ chains, solana, prices: solanaPrices });
   const solanaBundles = new SolanaBundles(solanaPipeline);
   const solanaActions = new SolanaActions(solana, solanaPipeline, solanaWalletOf);
   // Set once the scheduler exists: a schedule that uses a wallet keeps it (ADR-0025 §4).
@@ -205,6 +257,9 @@ export function createContext(
     checker,
     unsettled: (walletId) => store.unsettledOf(walletId),
     schedules: () => schedulesUsing(),
+    onRemoved: ({ vault, address }) => {
+      vaults.of(vault).releaseWallet(address);
+    },
   });
   const solanaSwaps = new SolanaSwaps(solana, router, solanaPipeline, solanaWalletOf, solanaPrices);
   const host = config.host === "::1" ? "[::1]" : config.host;
@@ -221,7 +276,7 @@ export function createContext(
     },
     launchpads,
   );
-  const runs = new RunManager(
+  const runs: RunManager = new RunManager(
     db,
     (mode) =>
       new RunnerHost(
@@ -248,7 +303,17 @@ export function createContext(
     grants,
     (key) => (findChain(key)?.family === "solana" ? solana : chains).writeProblem(key),
   );
+  /** For what nobody may be there to see: in the console, and on Telegram if it is set up. */
+  const announce = (message: string): void => {
+    hub.broadcast({ type: "notice", level: "warn", message });
+    if (notifier.configured) {
+      void notifier.send(`Hilo: ${message}`).catch(() => undefined);
+    }
+  };
   const scheduler = new Scheduler({
+    limits,
+    transactions: (runId) => store.list({ runId }),
+    announce,
     db,
     scripts,
     wallets,
@@ -277,13 +342,13 @@ export function createContext(
     unsettled: () =>
       store.unsettled().filter(({ chainKey }) => vaultOfChain(chainKey) !== "mainnet").length,
     schedules: {
-      count: () => scheduler.list().length,
+      count: () => scheduler.count("development"),
       removeAll: (reason) => {
-        scheduler.removeAll(reason);
+        scheduler.removeAll(reason, "development");
       },
     },
     endGrants: (reason) => {
-      grants.endAll(reason);
+      policies.endAll(reason, "development");
     },
     onReset: () => {
       removals.forgetAll();
@@ -294,6 +359,11 @@ export function createContext(
   });
   const emergency = new EmergencyStop(db, killSwitch, (state) => {
     hub.broadcast({ type: "kill-switch", state });
+  });
+  const policyNews = new PolicyNews({
+    policies,
+    scheduleName: (id) => scheduler.list().find(({ grantId }) => grantId === id)?.scriptName,
+    announce,
   });
   return {
     config,
@@ -318,11 +388,17 @@ export function createContext(
     metadata,
     emergency,
     notifier,
+    policies,
+    rules,
+    ruleService,
+    policyNews,
     grants,
     scheduler,
     vaultReset,
     close: () => {
       scheduler.stop();
+      policyNews.stop();
+      policies.stop();
       runs.killSwitch.trip("The runner is shutting down.");
       vaults.lock();
       db.$client.close();

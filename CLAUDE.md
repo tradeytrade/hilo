@@ -14,7 +14,7 @@ Read first: `docs/ARCHITECTURE.md` (the design), `docs/PLAN.md` (milestones and 
 - **M7 (Solana, token creation, batch selling) is done** (ADR-0022 and
   ADR-0023). `docs/SOLANA.md` explains how Solana differs from EVM.
 - **M8** has two parts (`docs/PLAN.md`): more EVM networks (ADR-0024), then three tracks:
-  the bug bash, mainnet and auto-signing (ADR-0028: mainnet sending works, auto-signing is next), and the
+  the bug bash, mainnet and auto-signing (ADR-0028: mainnet sending and auto-signing work), and the
   docs.
 - Open decisions, known gaps and the owner's working rules are in `docs/PLAN.md`, "Current state".
   Read it before starting anything. Past security reviews and their responses are in
@@ -56,6 +56,7 @@ Read first: `docs/ARCHITECTURE.md` (the design), `docs/PLAN.md` (milestones and 
 | `pnpm demo:vault`        | Vault → backup check → two wallets → fund on a local chain → balances                         |
 | `pnpm demo:swap`         | Base fork: buy USDC with ETH, sell half back, print confirmations/history                     |
 | `pnpm demo:safe-buy`     | Base fork: schedule Safe Buy with Check every minute; honeypot refused                        |
+| `pnpm demo:auto-signing` | Local chain: a rule signs, asks above it, and resumes after a restart                         |
 | `pnpm demo:solana`       | Solana fork: SOL and USDC transfers, a Jupiter buy, a crash and resume                        |
 | `pnpm demo:launch`       | Solana fork: create, launch, graduate, sell a batch, two bundles                              |
 | `pnpm build:test-tokens` | Recompile `contracts/` (forge) into `packages/chain/src/testing/test-token.ts`                |
@@ -154,8 +155,9 @@ shell/        top bar, palette, inspector, console, cheatsheet
   unclear means "it may have landed": settle it, and never sign again.
 - Name a mainnet with `mainnetTag` ("Base · MAINNET") and the `mainnet` color, which nothing else uses.
 - Capabilities describe tokens from the chain (`tokenInfo`), never from the script (M5 review R1).
-- Unattended signing only through a schedule grant (`apps/runner/src/schedules/grants.ts`,
-  ADR-0019). A scheduled run never steps up; anything outside its grant is refused.
+- Signing without a dialog only through a policy (`apps/runner/src/policies/`, ADR-0028 §C): a schedule's
+  grant or a rule. A rule matches what the bytes do (`facts.ts`), so a new write needs its facts there. A
+  scheduled run never steps up; what neither covers is refused.
 - Templates live in `packages/nodes/src/templates/`; each must validate with no warnings and
   simulate as described (`templates.test.ts`). The one exception is what a template leaves for
   you on purpose (Safe Buy's token address, reported by the Token block until it is pasted).

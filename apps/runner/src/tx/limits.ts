@@ -97,6 +97,11 @@ export interface LimitOptions {
   readonly replacing?: string;
   readonly besides?: readonly Spend[];
   readonly fee?: { readonly amount: bigint; readonly text: string };
+  /**
+   * A grant or rule covers it, and its password was given then: mainnet's smaller amount for the
+   * password does not count, only the limits do (ADR-0028 §C3).
+   */
+  readonly preauthorized?: boolean;
 }
 
 /**
@@ -205,6 +210,15 @@ export class SpendingLimits {
     return true;
   }
 
+  /**
+   * The most one transaction may move of a token without the password. "none" where it has no limit
+   * on purpose; undefined where it was never set, so it always takes the password.
+   */
+  perTx(network: LedgerNetwork, token: string): bigint | "none" | undefined {
+    const limit = this.limitFor(network, token);
+    return limit?.perTx ?? (this.#unlimited(network) ? "none" : undefined);
+  }
+
   /** What a wallet spent of a token in the rolling 24 hours the limits count. */
   spentToday(wallet: string, network: LedgerNetwork, token: string): bigint {
     return this.store.spentSince(wallet, network, token, this.now() - DAY_MS);
@@ -221,7 +235,7 @@ export class SpendingLimits {
     network: LedgerNetwork,
     spends: readonly Spend[],
     describe: (spend: Spend) => string,
-    { replacing, besides = [], fee }: LimitOptions = {},
+    { replacing, besides = [], fee, preauthorized = false }: LimitOptions = {},
   ): LimitVerdict {
     const spentOf = (token: string): bigint =>
       besides
@@ -247,7 +261,11 @@ export class SpendingLimits {
       if (spentOf(spend.token) + spend.amount > limit.perDay) {
         return { stepUp: `${describe(spend)} would go above your limit for 24 hours.` };
       }
-      if (limit.passwordAbove !== undefined && spend.amount > limit.passwordAbove) {
+      if (
+        !preauthorized &&
+        limit.passwordAbove !== undefined &&
+        spend.amount > limit.passwordAbove
+      ) {
         return {
           stepUp: `${describe(spend)} is above what Hilo sends on mainnet without your password.`,
         };

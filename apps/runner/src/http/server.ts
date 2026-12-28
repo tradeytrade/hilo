@@ -12,6 +12,7 @@ import { killSwitchRoutes } from "./routes/kill-switch";
 import { mainnetView } from "./routes/mainnet";
 import { metadataRoutes } from "./routes/metadata";
 import { notifyRoutes } from "./routes/notify";
+import { autoSigningRoutes } from "./routes/auto-signing";
 import { scheduleRoutes } from "./routes/schedules";
 import { runRoutes } from "./routes/runs";
 import { scriptRoutes } from "./routes/scripts";
@@ -201,6 +202,7 @@ export async function buildServer(
   killSwitchRoutes(app, ctx);
   notifyRoutes(app, ctx);
   scheduleRoutes(app, ctx);
+  autoSigningRoutes(app, ctx);
   metadataRoutes(app, ctx);
   return app;
 }

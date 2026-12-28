@@ -151,6 +151,8 @@ export type HubMessage =
   | { readonly type: "kill-switch"; readonly state: KillSwitchView }
   | ({ readonly type: "mainnet" } & MainnetView)
   | { readonly type: "schedules" }
+  /** A rule changed, or one signed something. */
+  | { readonly type: "auto-signing" }
   /** A wallet was created or renamed, perhaps by a run. */
   | { readonly type: "wallets" }
   /** The development vault was reset: its wallets, schedules and run history are gone. */
@@ -200,6 +202,8 @@ export interface TxView {
   readonly title: string;
   readonly lines: readonly (readonly [string, string])[];
   readonly explorer: string | null;
+  /** The rule that signed it without asking, if one did. */
+  readonly rule: string | null;
   readonly createdAt: number;
 }
 

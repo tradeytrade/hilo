@@ -1,15 +1,15 @@
 import { randomUUID } from "node:crypto";
-import type { SolanaAddress, SolanaChainKey } from "@hilo/graph";
+import { exchangeOn, type SolanaAddress, type SolanaChainKey, type VaultKind } from "@hilo/graph";
 import type { Address } from "viem";
-import type { Keystore } from "../keystore/keystore";
+import { policyVault, type Policies, type Policy } from "../policies/policies";
 import type { WriteIntent } from "../tx/pipeline";
 import type { SolanaWriteIntent } from "../tx/solana-pipeline";
 import type { Spend } from "../tx/tx-store";
-import { evmTargetRefusal } from "./evm-grant-check";
-import { solanaTargetRefusal } from "./solana-grant-check";
+import { evmTargetRefusal, type EvmScope } from "./evm-grant-check";
+import { solanaTargetRefusal, type SolanaScope } from "./solana-grant-check";
 
 export const DEFAULT_GRANT_HOURS = 24;
-export const MAX_GRANT_HOURS = 7 * 24;
+export const MAX_GRANT_HOURS = 30 * 24;
 
 export interface GrantBudget {
   /** `native`, or a token address or mint. */
@@ -55,6 +55,9 @@ interface Lifetime {
   readonly id: string;
   readonly createdAt: number;
   readonly expiresAt: number;
+  readonly state: "active" | "paused";
+  /** Why it is paused. */
+  readonly reason: string | undefined;
 }
 
 export type EvmGrant = EvmGrantScope & Lifetime;
@@ -85,24 +88,45 @@ function tokenKey(grant: Grant, token: string): string {
   return grant.family === "evm" ? token.toLowerCase() : token;
 }
 
+/** A grant that stopped signing. A paused one can go on with the password; an ended one is gone. */
+export type GrantStop = (grant: Grant, reason: string, how: "paused" | "ended") => void;
+
+function grantOf(policy: Policy | undefined): Grant | undefined {
+  if (policy?.kind !== "schedule" || policy.state === "expired") {
+    return undefined;
+  }
+  const { id, startedAt: createdAt, expiresAt, state, reason } = policy;
+  return { ...policy.definition, id, createdAt, expiresAt, state, reason };
+}
+
 /**
- * Schedule grants (ADR-0019): created with the vault password, held in memory only, and checked on
- * every transaction of a scheduled run. They end when they expire, are revoked, or the vault is
- * locked by hand, the kill switch is pressed, or the runner restarts.
+ * Schedule grants (ADR-0019, ADR-0028 §C5): created with the vault password and checked on every
+ * transaction of a scheduled run. `Policies` keeps them, holds their keys, and pauses them.
  */
 export class Grants {
-  readonly #grants = new Map<string, Grant>();
-  readonly #spent = new Map<string, Map<string, bigint>>();
   readonly #runs = new Map<string, string>();
-  readonly #listeners = new Set<(grant: Grant, reason: string) => void>();
 
   constructor(
-    private readonly keystore: Keystore,
+    private readonly policies: Policies,
     private readonly now: () => number = () => Date.now(),
   ) {}
 
-  /** Checks the password and holds the wallet's key. The hours are capped at 7 days. */
-  async create(scope: GrantScope, hours: number, password: string): Promise<Grant> {
+  /** See `Policies.watch`: a schedule stopped by its own ID while its grant is being made. */
+  watch(vault: VaultKind, scheduleId: string): () => boolean {
+    return this.policies.watch(vault, scheduleId);
+  }
+
+  interrupt(scheduleId: string): void {
+    this.policies.interrupt(scheduleId);
+  }
+
+  /** Checks the password and holds the wallet's key. The hours are capped at 30 days. */
+  async create(
+    scope: GrantScope,
+    hours: number,
+    password: string,
+    interrupted?: () => boolean,
+  ): Promise<Grant> {
     if (!(hours > 0 && hours <= MAX_GRANT_HOURS)) {
       throw new GrantError(
         `A grant lasts between 1 hour and ${String(MAX_GRANT_HOURS / 24)} days.`,
@@ -118,73 +142,74 @@ export class Grants {
         );
       }
     }
-    const id = randomUUID();
-    const index = scope.walletIndex;
-    await this.keystore.holdForGrant(
-      id,
-      scope.family === "evm"
-        ? { family: "evm", index, address: scope.address }
-        : { family: "solana", index, address: scope.address },
-      password,
+    const startedAt = this.now();
+    const grant = grantOf(
+      await this.policies.activate(
+        {
+          id: randomUUID(),
+          kind: "schedule",
+          vault: policyVault(scope.chainKey),
+          definition: scope,
+          startedAt,
+          expiresAt: startedAt + hours * 3_600_000,
+        },
+        password,
+        interrupted,
+      ),
     );
-    const createdAt = this.now();
-    const grant: Grant = { ...scope, id, createdAt, expiresAt: createdAt + hours * 3_600_000 };
-    this.#grants.set(id, grant);
-    this.#spent.set(id, new Map());
-    return grant;
-  }
-
-  /** Called with each grant that ends, and why. */
-  onEnd(listener: (grant: Grant, reason: string) => void): () => void {
-    this.#listeners.add(listener);
-    return () => this.#listeners.delete(listener);
-  }
-
-  /** A live grant, or undefined. An expired one is ended here. */
-  get(id: string): Grant | undefined {
-    const grant = this.#grants.get(id);
-    if (grant !== undefined && this.now() >= grant.expiresAt) {
-      this.end(id, "The grant expired.");
-      return undefined;
+    if (grant === undefined) {
+      throw new Error("The grant was not made.");
     }
     return grant;
+  }
+
+  /** Called with each grant that stops signing, why, and whether it can be resumed. */
+  onStop(listener: GrantStop): () => void {
+    return this.policies.onStop((policy, reason, how) => {
+      const grant = grantOf(policy);
+      if (grant !== undefined) {
+        listener(grant, reason, how);
+      }
+    });
+  }
+
+  /** A live grant, or undefined. */
+  get(id: string): Grant | undefined {
+    return grantOf(this.policies.get(id));
+  }
+
+  resume(vault: VaultKind, ids: readonly string[], password: string): Promise<void> {
+    return this.policies.resume(vault, ids, password);
+  }
+
+  pause(id: string, reason: string): void {
+    this.policies.pause(id, reason);
   }
 
   end(id: string, reason: string): void {
-    const grant = this.#grants.get(id);
-    this.keystore.releaseGrant(id);
-    if (grant === undefined) {
-      return;
-    }
-    this.#grants.delete(id);
-    this.#spent.delete(id);
-    for (const listener of [...this.#listeners]) {
-      listener(grant, reason);
-    }
+    this.policies.end(id, reason);
   }
 
-  endAll(reason: string): void {
-    for (const id of [...this.#grants.keys()]) {
-      this.end(id, reason);
-    }
-  }
-
+  /** Paused ones included. */
   list(): GrantView[] {
-    return [...this.#grants.keys()].flatMap((id) => {
-      const grant = this.get(id);
+    return this.policies.list().flatMap((policy) => {
+      const grant = grantOf(policy);
       return grant === undefined ? [] : [this.#view(grant)];
     });
   }
 
+  #spent(grant: Grant, token: string): bigint {
+    return this.policies.spent(grant.id, grant.chainKey, tokenKey(grant, token), grant.createdAt);
+  }
+
   #view(grant: Grant): GrantView {
-    const spent = this.#spent.get(grant.id);
     return {
       ...grant,
       budgets: grant.budgets.map((budget) => ({
         ...budget,
         perTx: budget.perTx.toString(),
         total: budget.total.toString(),
-        spent: (spent?.get(tokenKey(grant, budget.token)) ?? 0n).toString(),
+        spent: this.#spent(grant, budget.token).toString(),
       })),
     };
   }
@@ -219,7 +244,7 @@ export class Grants {
       return grant;
     }
     return (
-      notAllowed(evmTargetRefusal(grant, intent, spends)) ??
+      notAllowed(evmTargetRefusal(evmScope(grant), intent, spends)) ??
       this.#budgetRefusal(grant, spends, fee, "network fees")
     );
   }
@@ -238,7 +263,7 @@ export class Grants {
       return grant;
     }
     return (
-      notAllowed(await solanaTargetRefusal(grant, intent)) ??
+      notAllowed(await solanaTargetRefusal(solanaScope(grant), intent)) ??
       this.#budgetRefusal(grant, summed(intent.spends), costs, "network fees and account rent")
     );
   }
@@ -246,10 +271,11 @@ export class Grants {
   /** Records what a signed transaction used of the budget. Checks again first (under the lock). */
   use(grantId: string, intent: WriteIntent, spends: readonly Spend[], fee = 0n): void {
     const refusal = this.refusal(grantId, intent, spends, fee);
-    if (refusal !== undefined) {
-      throw new Error(refusal);
+    const grant = this.get(grantId);
+    if (refusal !== undefined || grant === undefined) {
+      throw new Error(refusal ?? "The schedule's grant has ended, so nothing was signed.");
     }
-    this.#record(grantId, spends, fee);
+    this.#record(grant, spends, fee);
   }
 
   /**
@@ -263,10 +289,10 @@ export class Grants {
       typeof grant === "string"
         ? grant
         : this.#budgetRefusal(grant, spends, costs, "network fees and account rent");
-    if (refusal !== undefined) {
+    if (refusal !== undefined || typeof grant === "string") {
       throw new Error(refusal);
     }
-    this.#record(grantId, spends, costs);
+    this.#record(grant, spends, costs);
   }
 
   /** The live grant, if it is for this wallet and network; otherwise why not. */
@@ -277,7 +303,7 @@ export class Grants {
   ): Extract<Grant, { family: F }> | string {
     const grant = this.get(grantId);
     if (grant === undefined) {
-      return "The schedule's grant has ended, so nothing was signed. Grant it again to resume the schedule.";
+      return "The schedule's grant has ended, so nothing was signed. Open Schedules to resume it.";
     }
     if (
       grant.family !== family ||
@@ -299,7 +325,6 @@ export class Grants {
     costs: bigint,
     costsName: string,
   ): string | undefined {
-    const spent = this.#spent.get(grant.id) ?? new Map<string, bigint>();
     if (costs > 0n) {
       const native = grant.budgets.find((candidate) => candidate.token === "native");
       if (native === undefined) {
@@ -308,7 +333,7 @@ export class Grants {
       const value = spends
         .filter((spend) => spend.token === "native")
         .reduce((sum, spend) => sum + spend.amount, 0n);
-      if ((spent.get("native") ?? 0n) + value + costs > native.total) {
+      if (this.#spent(grant, "native") + value + costs > native.total) {
         return `The grant's ${native.symbol} budget (${costsName} included) is used up, so nothing was signed. Grant a new budget to continue.`;
       }
     }
@@ -321,24 +346,47 @@ export class Grants {
       if (spend.amount > budget.perTx) {
         return `This is more ${budget.symbol} than the grant allows per transaction, so nothing was signed.`;
       }
-      if ((spent.get(key) ?? 0n) + spend.amount > budget.total) {
+      if (this.#spent(grant, spend.token) + spend.amount > budget.total) {
         return `The grant's ${budget.symbol} budget is used up, so nothing was signed. Grant a new budget to continue.`;
       }
     }
     return undefined;
   }
 
-  #record(grantId: string, spends: readonly Spend[], costs: bigint): void {
-    const grant = this.#grants.get(grantId);
-    const spent = this.#spent.get(grantId);
-    if (grant === undefined || spent === undefined) {
-      return;
-    }
-    for (const spend of [...spends, { token: "native", amount: costs }]) {
-      const key = tokenKey(grant, spend.token);
-      spent.set(key, (spent.get(key) ?? 0n) + spend.amount);
-    }
+  #record(grant: Grant, spends: readonly Spend[], costs: bigint): void {
+    this.policies.charge(
+      grant.id,
+      [...spends, { token: "native", amount: costs }].map(({ token, amount }) => ({
+        chain: grant.chainKey,
+        token: tokenKey(grant, token),
+        amount,
+      })),
+    );
   }
+}
+
+const same = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCase();
+
+function evmScope({ address, chainKey, router, recipients, budgets }: EvmGrant): EvmScope {
+  return {
+    address,
+    chainKey,
+    router,
+    allows: (to) => recipients.some((recipient) => same(recipient, to)),
+    approvalRefusal: (spender, token, amount) => {
+      if (router === undefined || !same(spender, router)) {
+        return `Approvals are allowed only to the ${exchangeOn(chainKey) ?? "exchange"} router, for swaps.`;
+      }
+      const budget = budgets.find((candidate) => same(candidate.token, token));
+      return budget === undefined || amount > budget.perTx
+        ? "The approval is larger than the grant allows per transaction."
+        : undefined;
+    },
+  };
+}
+
+function solanaScope({ chainKey, swaps, recipients }: SolanaGrant): SolanaScope {
+  return { chainKey, swaps, allows: (to) => recipients.some((recipient) => recipient === to) };
 }
 
 function notAllowed(reason: string | undefined): string | undefined {

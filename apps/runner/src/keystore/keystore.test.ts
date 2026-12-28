@@ -218,6 +218,17 @@ describe("keystore", () => {
     expect(locks).toEqual(["manual"]);
   });
 
+  it("stays locked when it is locked by hand while the password is checked", async () => {
+    await createVerified();
+    keystore.lock();
+    const unlocking = keystore.unlock(PASSWORD);
+    keystore.lock();
+    await expect(unlocking).rejects.toMatchObject({ code: "locked" });
+    expect(keystore.status().state).toBe("locked");
+    await keystore.unlock(PASSWORD);
+    expect(keystore.status().state).toBe("unlocked");
+  });
+
   it("slows down repeated wrong passwords", async () => {
     await createVerified();
     keystore.lock();

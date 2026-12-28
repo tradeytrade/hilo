@@ -175,10 +175,28 @@ function pickPositions(): number[] {
   return [...positions].sort((a, b) => a - b);
 }
 
-/** The wallet a schedule's grant signs for. */
+/** A wallet that a grant signs for. */
 export type GrantWallet =
   | { readonly family: "evm"; readonly index: number; readonly address: Address }
   | { readonly family: "solana"; readonly index: number; readonly address: SolanaAddress };
+
+type HeldKey = GrantWallet & { readonly key: Uint8Array };
+
+/** The held key of exactly this wallet: a grant never signs for another one. */
+function heldFor(
+  held: readonly HeldKey[],
+  family: GrantWallet["family"],
+  index: number,
+  from: string,
+): Uint8Array {
+  const own = held.find(
+    (each) => each.family === family && each.index === index && each.address === from,
+  );
+  if (own === undefined) {
+    throw new KeystoreError("mismatch", "Refusing to sign: the grant is for another wallet.");
+  }
+  return own.key;
+}
 
 /**
  * One seed, development or mainnet: created once, encrypted at rest, unlocked per session, and
@@ -195,14 +213,16 @@ export class Keystore {
   #pending: PendingBackup | undefined;
   #timer: ReturnType<typeof setTimeout> | undefined;
   #failures = 0;
+  /** Counts locks by hand: one during a password check wins, and nothing is opened or held. */
+  #manualLocks = 0;
   #blockedUntil = 0;
-  /**
-   * Keys held for schedule grants (ADR-0019): one wallet each, in memory only, kept while the vault
-   * itself auto-locks. A manual lock, `releaseGrant` and a restart wipe them.
-   */
   /** Keys of accounts being created, until their one signature (ADR-0023 §3). Memory only. */
   readonly #newAccounts = new Map<string, Uint8Array>();
-  readonly #grantKeys = new Map<string, GrantWallet & { readonly key: Uint8Array }>();
+  /**
+   * Keys held for schedule grants (ADR-0019), in memory only, kept while the vault itself
+   * auto-locks. A manual lock, `releaseGrant` and a restart wipe them.
+   */
+  readonly #grantKeys = new Map<string, readonly HeldKey[]>();
 
   constructor(options: KeystoreOptions) {
     this.kind = options.kind ?? "development";
@@ -345,8 +365,10 @@ export class Keystore {
   /** Unlocks with the password. Repeated failures are slowed down. */
   unlock(password: string): Promise<void> {
     return this.#exclusive(async () => {
+      const locks = this.#manualLocks;
       const entropy = await this.#decrypt(password);
       try {
+        this.#assertNotLockedSince(locks);
         this.#open(entropy);
       } finally {
         entropy.fill(0);
@@ -395,6 +417,7 @@ export class Keystore {
   lock(reason: "manual" | "inactivity" = "manual"): void {
     if (reason === "manual") {
       // A manual lock means "nothing signs now", grants included (ADR-0019).
+      this.#manualLocks += 1;
       this.releaseAllGrants();
     }
     clearTimeout(this.#timer);
@@ -453,10 +476,11 @@ export class Keystore {
     transaction: UnsignedTransaction,
   ): Hex {
     this.#assertMaySignFor(transaction.chainId);
-    const granted = authorization.level === "granted";
-    const held = granted ? this.#grantKeys.get(authorization.grantId ?? "") : undefined;
+    const { grantId } = authorization;
+    const granted = grantId !== undefined;
+    const held = granted ? this.#grantKeys.get(grantId) : undefined;
     if (granted && held === undefined) {
-      throw new KeystoreError("locked", "Refusing to sign: the schedule's grant has ended.");
+      throw new KeystoreError("locked", "Refusing to sign: the grant or rule has ended.");
     }
     const wallets = granted ? undefined : this.wallets();
     // Only what the approved digest covers may be signed: no contract creation (no `to`), no
@@ -487,10 +511,7 @@ export class Keystore {
       transaction.nonce,
     );
     if (held !== undefined) {
-      if (held.family !== "evm" || held.index !== index || held.address !== from) {
-        throw new KeystoreError("mismatch", "Refusing to sign: the grant is for another wallet.");
-      }
-      return signWithKey(held.key, transaction);
+      return signWithKey(heldFor(held, "evm", index, from), transaction);
     }
     if (wallets?.address(index) !== from) {
       throw new KeystoreError("mismatch", "This wallet does not belong to the open vault.");
@@ -533,10 +554,11 @@ export class Keystore {
     newAccount?: SolanaAddress,
   ): { readonly wire: string; readonly signature: string } {
     this.#assertMaySignFor(chainKey);
-    const granted = authorization.level === "granted";
-    const held = granted ? this.#grantKeys.get(authorization.grantId ?? "") : undefined;
+    const { grantId } = authorization;
+    const granted = grantId !== undefined;
+    const held = granted ? this.#grantKeys.get(grantId) : undefined;
     if (granted && held === undefined) {
-      throw new KeystoreError("locked", "Refusing to sign: the schedule's grant has ended.");
+      throw new KeystoreError("locked", "Refusing to sign: the grant or rule has ended.");
     }
     const wallets = granted ? undefined : this.wallets();
     const message = inspectMessage(messageBytes);
@@ -549,13 +571,13 @@ export class Keystore {
     }
     const accountKey = newAccount && this.#newAccounts.get(newAccount);
     if (newAccount !== undefined) {
-      if (!granted && accountKey === undefined) {
+      if (authorization.level !== "granted" && accountKey === undefined) {
         throw new KeystoreError(
           "locked",
           "Refusing to sign: the new account's key is gone. It works once, and locking the vault wipes it. Run this again.",
         );
       }
-      if (granted || !message.created.includes(address(newAccount))) {
+      if (authorization.level === "granted" || !message.created.includes(address(newAccount))) {
         throw new KeystoreError(
           "mismatch",
           "Refusing to sign: a new account signs only the transaction that creates it, approved by you.",
@@ -574,10 +596,7 @@ export class Keystore {
     consumeSolanaAuthorization(authorization, solanaApprovalDigest(chainKey, messageBytes));
     let signature: Uint8Array;
     if (held !== undefined) {
-      if (held.family !== "solana" || held.index !== index || held.address !== from) {
-        throw new KeystoreError("mismatch", "Refusing to sign: the grant is for another wallet.");
-      }
-      signature = ed25519SignWithKey(held.key, messageBytes);
+      signature = ed25519SignWithKey(heldFor(held, "solana", index, from), messageBytes);
     } else {
       if (wallets?.solana.address(index) !== from) {
         throw new KeystoreError("mismatch", "This wallet does not belong to the open vault.");
@@ -599,11 +618,14 @@ export class Keystore {
   }
 
   /**
-   * Checks the password, then derives the wallet and keeps its key for grant `grantId` until the
-   * grant is released. Needs a verified backup, like every use of the wallets. The vault
-   * itself does not stay unlocked.
+   * Checks the password once, then derives the wallets of each grant and keeps their keys until it
+   * is released. All of them or none. Needs a verified backup, like every use of the wallets. The
+   * vault itself does not stay unlocked.
    */
-  holdForGrant(grantId: string, wallet: GrantWallet, password: string): Promise<void> {
+  holdForGrants(
+    grants: readonly { readonly id: string; readonly wallets: readonly GrantWallet[] }[],
+    password: string,
+  ): Promise<void> {
     return this.#exclusive(async () => {
       if (!this.#options.backupFlag.get()) {
         throw new KeystoreError(
@@ -611,29 +633,62 @@ export class Keystore {
           "Verify your backup words before using the wallets.",
         );
       }
+      const locks = this.#manualLocks;
       const entropy = await this.#decrypt(password);
-      const wallets = this.#derive(entropy);
+      const seed = this.#derive(entropy);
       entropy.fill(0);
       try {
-        const { family, index, address } = wallet;
-        const own = family === "solana" ? wallets.solana : wallets;
-        if (own.address(index) !== address) {
-          throw new KeystoreError("mismatch", "This wallet does not belong to the vault.");
+        this.#assertNotLockedSince(locks);
+        for (const { index, family, address } of grants.flatMap(({ wallets }) => wallets)) {
+          if ((family === "solana" ? seed.solana : seed).address(index) !== address) {
+            throw new KeystoreError("mismatch", "This wallet does not belong to the vault.");
+          }
         }
-        // A copy that outlives the callback, on purpose: this is the key the grant holds.
-        const key = own.withPrivateKey(index, (privateKey) => Uint8Array.from(privateKey));
-        this.#grantKeys.get(grantId)?.key.fill(0);
-        this.#grantKeys.set(grantId, { ...wallet, key });
+        for (const { id, wallets } of grants) {
+          this.releaseGrant(id);
+          this.#grantKeys.set(
+            id,
+            wallets.map((wallet) => ({
+              ...wallet,
+              // A copy that outlives the callback, on purpose: this is the key the grant holds.
+              key: (wallet.family === "solana" ? seed.solana : seed).withPrivateKey(
+                wallet.index,
+                (privateKey) => Uint8Array.from(privateKey),
+              ),
+            })),
+          );
+        }
       } finally {
-        wallets.wipe();
+        seed.wipe();
       }
     });
   }
 
-  /** Wipes the key of one grant. */
+  #assertNotLockedSince(locks: number): void {
+    if (locks !== this.#manualLocks) {
+      throw new KeystoreError("locked", "The vault was locked meanwhile. Try again.");
+    }
+  }
+
+  /** Wipes the keys of one grant. */
   releaseGrant(grantId: string): void {
-    this.#grantKeys.get(grantId)?.key.fill(0);
+    for (const { key } of this.#grantKeys.get(grantId) ?? []) {
+      key.fill(0);
+    }
     this.#grantKeys.delete(grantId);
+  }
+
+  /** Wipes one wallet's key wherever it is held: the wallet left Hilo. */
+  releaseWallet(wallet: string): void {
+    for (const [id, held] of this.#grantKeys) {
+      for (const { key } of held.filter(({ address }) => address === wallet)) {
+        key.fill(0);
+      }
+      this.#grantKeys.set(
+        id,
+        held.filter(({ address }) => address !== wallet),
+      );
+    }
   }
 
   releaseAllGrants(): void {
@@ -642,9 +697,12 @@ export class Keystore {
     }
   }
 
-  /** Whether a grant's key is held (for status and tests). */
-  holdsGrant(grantId: string): boolean {
-    return this.#grantKeys.has(grantId);
+  /** Whether a grant's keys are held (for status and tests). */
+  holdsGrant(grantId: string, wallet?: string): boolean {
+    const held = this.#grantKeys.get(grantId);
+    return wallet === undefined
+      ? held !== undefined
+      : held?.some(({ address }) => address === wallet) === true;
   }
 
   /** Postpones the auto-lock. Called on every authenticated request. */

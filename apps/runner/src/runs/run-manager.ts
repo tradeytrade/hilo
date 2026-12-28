@@ -13,6 +13,8 @@ import type { HiloDatabase } from "../db/database";
 import { runs } from "../db/schema";
 import { SqliteJournal } from "../db/sqlite-journal";
 import { RequestError } from "../http/errors";
+import { behaviorHash } from "../schedules/graph-hash";
+import type { ScriptFacts } from "../policies/facts";
 import type { RunnerHost } from "./runner-host";
 
 /** The modes the runner runs, named like the kind of network they use. */
@@ -35,7 +37,10 @@ export interface GrantBinding {
 
 /** Runs scripts in the runner, journaled in SQLite, with events pushed to the editors. */
 export class RunManager {
-  readonly #active = new Map<string, { controller: AbortController; mode: RunnerMode }>();
+  readonly #active = new Map<
+    string,
+    { controller: AbortController; mode: RunnerMode; script: ScriptFacts }
+  >();
 
   constructor(
     private readonly db: HiloDatabase,
@@ -51,6 +56,11 @@ export class RunManager {
   /** Whether a run is still going. */
   isActive(runId: string): boolean {
     return this.#active.has(runId);
+  }
+
+  /** The script a run that is going was started from, for the rules (ADR-0028 §C1). */
+  scriptOf(runId: string): ScriptFacts | undefined {
+    return this.#active.get(runId)?.script;
   }
 
   get active(): number {
@@ -103,7 +113,8 @@ export class RunManager {
     }
     const runId = resume ?? randomUUID();
     const controller = new AbortController();
-    this.#active.set(runId, { controller, mode });
+    const script = { id: graph.id, hash: behaviorHash(graph) };
+    this.#active.set(runId, { controller, mode, script });
     if (scheduled !== undefined) {
       this.grants?.bindRun(runId, scheduled.grantId);
     }

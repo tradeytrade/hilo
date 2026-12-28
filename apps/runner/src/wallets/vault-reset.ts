@@ -12,8 +12,8 @@ import type { WalletService } from "./wallet-service";
 /** What the person types to confirm. The editor shows the same words (`vault-reset-dialog.tsx`). */
 export const RESET_PHRASE = "reset development vault";
 
-/** Settings that belong to the vault, and go with it. */
-const VAULT_SETTINGS = [BACKUP_KEYS.development, "schedules"];
+/** Settings that belong to the vault, and go with it. Its schedules go with `removeAll`. */
+const VAULT_SETTINGS = [BACKUP_KEYS.development];
 /** Settings of one run: the key goes on with the run's ID. */
 const RUN_SETTINGS = ["run-wallet:", "run-notified:"];
 /** Settings of one network: the key goes on with the network's. */

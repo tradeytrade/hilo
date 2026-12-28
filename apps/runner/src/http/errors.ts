@@ -4,6 +4,7 @@ import type { FastifyError, FastifyReply, FastifyRequest } from "fastify";
 import { ZodError } from "zod";
 import { KeystoreError } from "../keystore/keystore";
 import { VaultDamagedError } from "../keystore/vault";
+import { PolicyError } from "../policies/policies";
 
 /** A failure whose message is safe and useful to show. */
 export class RequestError extends Error {
@@ -48,6 +49,9 @@ export function toSafeError(error: unknown): SafeError {
   }
   if (error instanceof KeystoreError) {
     return { status: KEYSTORE_STATUS[error.code], message: error.message };
+  }
+  if (error instanceof PolicyError) {
+    return { status: 409, message: error.message };
   }
   if (error instanceof VaultDamagedError) {
     return { status: 500, message: error.message };

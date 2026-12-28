@@ -23,6 +23,7 @@ import {
 } from "../testing/runner";
 import {
   FORK_URL,
+  refreshPools,
   solanaWalletLiteral,
   surfnet,
   type SolanaScriptWallet,
@@ -200,6 +201,8 @@ describe.skipIf(findSurfpool() === undefined || FORK_URL === undefined)(
         { wallet, amount: amount(held / 2n) },
         { slippagePct: 3 },
       );
+      await refreshPools(surfpool.rpcUrl, current(), main.address);
+      expect(await balance(main.address, usdc)).toBe(held);
       expect(await run(sell)).toEqual(ok);
       expect(await balance(main.address, usdc)).toBe(held - held / 2n);
       expect(await run(transfer("1", usdc))).toEqual(ok);

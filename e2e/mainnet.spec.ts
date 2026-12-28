@@ -123,6 +123,30 @@ test("mainnet: its own vault, marked everywhere, and nothing is sent", async ({ 
   await expect(inspector.getByRole("region", { name: "Transactions" })).toHaveCount(0);
   await shot("04-run-failed");
 
+  // Auto-approve everything: $100 a day suggested, and a red mark while it is on.
+  await page.getByRole("button", { name: "Settings" }).click();
+  await settings.getByRole("tab", { name: "Auto-signing" }).click();
+  const everything = settings.getByRole("region", { name: "Auto-approve everything" });
+  await everything.getByRole("button", { name: "Turn on" }).click();
+  await expect(everything.getByLabel("Most in 24 hours, in dollars")).toHaveValue("100");
+  await shot("06-everything");
+  await everything.getByLabel("Password").fill(MAINNET_PASSWORD);
+  await everything.getByRole("button", { name: "Turn on" }).click();
+  const rules = settings.getByRole("listitem", { name: "Auto-approve everything" });
+  await expect(rules).toContainText("$0.00 of $100.00");
+  await shot("07-everything-on");
+  await page.keyboard.press("Escape");
+  const badge = page.getByRole("button", { name: /^AUTO-SIGNING ON MAINNET: 1 rule/ });
+  await expect(badge).toBeVisible();
+  for (const width of [1920, 1890, 1600, 1510, 1490, 1410, 1345, 1310, 1280, 1440]) {
+    await page.setViewportSize({ width, height: 800 });
+    const overflow = await page
+      .getByRole("banner")
+      .evaluate((header) => header.scrollWidth - header.clientWidth);
+    expect(overflow, `top bar with auto-signing at ${String(width)} px`).toBeLessThanOrEqual(0);
+  }
+  await shot("08-badge");
+
   // The dialog, with a made-up question: no transaction gets that far without a chain.
   await page.route("**/api/v1/confirmations", (route) =>
     route.fulfill({
@@ -160,6 +184,9 @@ test("mainnet: its own vault, marked everywhere, and nothing is sent", async ({ 
   await expect(page.getByRole("radio", { name: "Mainnet" }).first()).toBeChecked();
   await lock.click();
   await expect(lock).toHaveCount(0);
+  // Locking by hand pauses what signs on its own.
+  await expect(badge).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Paused: 1 rule" })).toBeVisible();
   await inspector.getByRole("tab", { name: "Wallets" }).click();
   await expect(inspector).toContainText("The mainnet vault is locked");
 });

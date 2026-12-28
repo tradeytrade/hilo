@@ -35,6 +35,7 @@
     "build:test-tokens": "tsx scripts/build-test-tokens.ts",
     "demo:swap": "tsx scripts/demo-swap.ts",
     "demo:safe-buy": "tsx scripts/demo-safe-buy.ts",
+    "demo:auto-signing": "tsx scripts/demo-auto-signing.ts",
     "demo:solana": "tsx scripts/demo-solana.ts",
     "demo:launch": "tsx scripts/demo-launch.ts",
     "demo:networks": "tsx scripts/demo-networks.ts",

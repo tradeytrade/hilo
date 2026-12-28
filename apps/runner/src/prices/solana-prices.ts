@@ -15,7 +15,7 @@ import type { SolanaChainKey, SolanaTokenRef } from "@hilo/graph";
 import type { Launch } from "../tokens/launchpad";
 
 /** A non-negative exact number: `num / den`. Money is never a float (ADR-0006). */
-interface Ratio {
+export interface Ratio {
   readonly num: bigint;
   readonly den: bigint;
 }
@@ -180,6 +180,25 @@ export class SolanaPrices {
     return usd;
   }
 
+  /**
+   * The higher of Pyth's and Jupiter's dollar price for one whole token, or the one there is. For
+   * caps, where guessing low would let more through.
+   */
+  async highestUsd(chain: SolanaChainKey, mint: string): Promise<Ratio | undefined> {
+    const asset = pythAssetOf(mint as Parameters<typeof pythAssetOf>[0]);
+    const found = await Promise.allSettled([
+      asset === undefined ? undefined : this.#pyth(chain, asset),
+      this.#jupiter(chain, mint),
+    ]);
+    return found
+      .flatMap((each) => (each.status === "fulfilled" && each.value ? [each.value.value] : []))
+      .reduce<Ratio | undefined>(
+        (best, next) =>
+          best === undefined || next.num * best.den > best.num * next.den ? next : best,
+        undefined,
+      );
+  }
+
   async #readUsd(chain: SolanaChainKey, mint: string): Promise<Usd | undefined> {
     const asset = pythAssetOf(mint as Parameters<typeof pythAssetOf>[0]);
     if (asset !== undefined) {
@@ -188,6 +207,10 @@ export class SolanaPrices {
         return pyth;
       }
     }
+    return this.#jupiter(chain, mint);
+  }
+
+  async #jupiter(chain: SolanaChainKey, mint: string): Promise<Usd | undefined> {
     if (!this.#o.solana.config(chain).swaps) {
       return undefined;
     }

@@ -6,6 +6,7 @@ import { describe, expect, it } from "vitest";
 import { literal } from "../testing/onchain-harness";
 import {
   FORK_URL,
+  refreshPools,
   setFeeMint,
   SOL,
   solanaScript,
@@ -235,6 +236,7 @@ describe.skipIf(findSurfpool() === undefined || FORK_URL === undefined)("Jupiter
     expect(line("Account rent")).toMatch(/to open this wallet's USDC account/);
 
     const before = await balance(state.main.address);
+    await refreshPools(state.surfpool.rpcUrl, state.runner, state.main.address);
     const sold = await run(
       solanaScript(
         "scr_sell",

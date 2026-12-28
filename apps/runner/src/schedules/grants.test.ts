@@ -248,9 +248,9 @@ describe("schedule grants (ADR-0019)", () => {
     expect(asked).toBe(0);
   });
 
-  it("ends with a manual lock, the kill switch, revocation or expiry", async () => {
-    const ended: string[] = [];
-    runner.ctx.grants.onEnd((_grant, reason) => ended.push(reason));
+  it("pauses with a manual lock and the kill switch, and ends when revoked or expired", async () => {
+    const stopped: string[] = [];
+    runner.ctx.grants.onStop((_grant, reason, how) => stopped.push(`${how}: ${reason}`));
 
     const locked = await granted();
     runner.ctx.keystore.lock();
@@ -278,18 +278,45 @@ describe("schedule grants (ADR-0019)", () => {
     } finally {
       vi.useRealTimers();
     }
-    expect(ended).toEqual([
-      "The vault was locked by hand.",
-      expect.stringMatching(/^The kill switch is on/),
-      "Revoked in the editor.",
-      "The grant expired.",
+    expect(stopped).toEqual([
+      "paused: The vault was locked by hand.",
+      expect.stringMatching(/^paused: The kill switch is on/),
+      "ended: Revoked in the editor.",
+      "ended: The grant expired.",
     ]);
+  });
+
+  it("resumes several with one password, or none of them", async () => {
+    const [a, b] = [await granted(), await granted()];
+    runner.ctx.policies.pauseAll("Paused.");
+    const resume = (ids: string[], password = TEST_PASSWORD) =>
+      runner.ctx.grants.resume("development", ids, password);
+    const held = () => [a, b].map((id) => runner.ctx.keystore.holdsGrant(id));
+    await expect(resume([a, b], "wrong password!")).rejects.toThrow();
+    await expect(resume([a, "gone"])).rejects.toThrow(/not paused any more/);
+    await expect(runner.ctx.grants.resume("mainnet", [a], TEST_PASSWORD)).rejects.toThrow(
+      /not paused any more/,
+    );
+    // Deleted while the password was being checked: nothing stays able to sign.
+    const racing = resume([a, b]);
+    runner.ctx.grants.end(b, "Deleted.");
+    await expect(racing).rejects.toThrow(/not paused any more/);
+    expect(held()).toEqual([false, false]);
+    await resume([a]);
+    expect(held()).toEqual([true, false]);
+  });
+
+  it("a lock by hand while the password is checked leaves no key behind", async () => {
+    const creating = runner.ctx.grants.create(scope(), 24, TEST_PASSWORD);
+    runner.ctx.keystore.lock();
+    await expect(creating).rejects.toThrow(/locked meanwhile/);
+    expect(runner.ctx.grants.list()).toEqual([]);
   });
 
   it("needs the vault password, and has limits on its own shape", async () => {
     await expect(runner.ctx.grants.create(scope(), 24, "wrong password!")).rejects.toThrow();
-    await expect(runner.ctx.grants.create(scope(), 24 * 8, TEST_PASSWORD)).rejects.toThrow(
-      /between 1 hour and 7 days/,
+    await expect(runner.ctx.grants.create(scope(), 24 * 31, TEST_PASSWORD)).rejects.toThrow(
+      /between 1 hour and 30 days/,
     );
     await expect(
       runner.ctx.grants.create(scope({ budgets: [] }), 24, TEST_PASSWORD),
@@ -309,7 +336,7 @@ describe("schedule grants (ADR-0019)", () => {
         maxFeePerGas: 1n,
         maxPriorityFeePerGas: 1n,
       }),
-    ).toThrow(/grant has ended/);
+    ).toThrow(/grant or rule has ended/);
   });
 
   it("runs that are not bound to a grant still ask", async () => {

@@ -4,6 +4,8 @@ import { judgePassword, type PasswordVerdict } from "./password-strength";
 
 export interface PasswordFormProps {
   readonly submitLabel: string;
+  /** Which password it asks for. */
+  readonly label?: string;
   /** A new password: asked twice, and judged for strength. */
   readonly confirm?: boolean;
   /** Extra condition for submitting, e.g. all 24 words typed. */
@@ -37,6 +39,7 @@ function StrengthBar({ score }: { readonly score: number | undefined }): ReactEl
 /** A password form that keeps the password in local state only, and clears it after use. */
 export function PasswordForm({
   submitLabel,
+  label = "Password",
   confirm = false,
   canSubmit = true,
   onSubmit,
@@ -90,7 +93,7 @@ export function PasswordForm({
     >
       {children}
       <label htmlFor={`${id}-password`} className="block text-xs text-muted">
-        Password
+        {label}
       </label>
       <input
         id={`${id}-password`}

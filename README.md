@@ -32,6 +32,7 @@ testnet or on mainnet. A small server on your computer, the runner, holds the ke
   vault of its own.
 - **Runs while you are away**, if you allow it: a schedule gets a budget, allowed recipients and an
   expiry, and anything outside them is refused.
+- **Auto-signing rules**, if you want them: choose what is signed without asking, how much, and until when.
 - **Spending limits and a kill switch** that stops every run at once.
 - **Token Safety Check**: tries to buy and sell a token on a throwaway fork before you do.
 - **Tokens on Solana**: create them, launch them on pump.fun or Meteora, sell in batches and send

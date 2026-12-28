@@ -15,8 +15,8 @@ export type HubMessage =
       readonly type: "notice";
       readonly level: "info" | "warn";
       readonly message: string;
-      /** The network it is about: the console names it, and mainnet in red. */
-      readonly chain: string;
+      /** The network it is about, if one: the console names it, and mainnet in red. */
+      readonly chain?: string;
     }
   /** The kill switch was pressed or reset. */
   | { readonly type: "kill-switch"; readonly state: KillSwitchView }
@@ -24,6 +24,8 @@ export type HubMessage =
   | ({ readonly type: "mainnet" } & MainnetView)
   /** The schedules changed (the editor reloads them). */
   | { readonly type: "schedules" }
+  /** A rule changed, or one signed something (the editor reloads them). */
+  | { readonly type: "auto-signing" }
   /** A wallet was created or renamed, perhaps by a run. */
   | { readonly type: "wallets" }
   /** The development vault was reset: its wallets, schedules and run history are gone. */

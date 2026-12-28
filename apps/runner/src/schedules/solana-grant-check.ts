@@ -5,7 +5,7 @@ import {
   isLaunchpadTrade,
   isSwapInstruction,
 } from "@hilo/chain";
-import { nativeToken, type SolanaAddress } from "@hilo/graph";
+import { nativeToken, type SolanaAddress, type SolanaChainKey } from "@hilo/graph";
 import type {
   AccountMeta,
   Instruction,
@@ -31,7 +31,6 @@ import {
   parseTransferCheckedWithFeeInstruction,
 } from "@solana-program/token-2022";
 import type { SolanaWriteIntent } from "../tx/solana-pipeline";
-import type { SolanaGrant } from "./grants";
 
 type FullInstruction = Instruction &
   InstructionWithAccounts<readonly AccountMeta[]> &
@@ -45,21 +44,28 @@ function full(instruction: Instruction): FullInstruction {
   };
 }
 
+/** What decides over the parts of a transaction, once they are decoded: a grant, or a rule. */
+export interface SolanaScope {
+  readonly chainKey: SolanaChainKey;
+  readonly swaps: boolean;
+  readonly allows: (recipient: string) => boolean;
+}
+
 /**
  * Why a Solana grant does not cover what a transaction does, or undefined if it does. Its budgets
  * are checked apart (`Grants`), and the pipeline has already refused any balance change the step
  * did not declare.
  */
 export async function solanaTargetRefusal(
-  grant: SolanaGrant,
+  grant: SolanaScope,
   intent: SolanaWriteIntent,
 ): Promise<string | undefined> {
   switch (intent.purpose) {
     case "transfer": {
-      const recipient = grant.recipients.find((address) => address === intent.to);
-      if (recipient === undefined) {
+      if (!grant.allows(intent.to)) {
         return `${intent.to} is not an allowed recipient.`;
       }
+      const recipient = intent.to as SolanaAddress;
       try {
         return await transferRefusal(grant, intent, recipient);
       } catch {
@@ -75,7 +81,7 @@ export async function solanaTargetRefusal(
 
 /** A transfer is one move of the declared amount, and at most the recipient's new account. */
 async function transferRefusal(
-  grant: SolanaGrant,
+  grant: SolanaScope,
   intent: SolanaWriteIntent,
   recipient: SolanaAddress,
 ): Promise<string | undefined> {
@@ -117,7 +123,7 @@ interface Move {
 
 async function moveOf(
   instruction: FullInstruction,
-  grant: SolanaGrant,
+  grant: SolanaScope,
   recipient: SolanaAddress,
 ): Promise<Move | undefined> {
   const program = instruction.programAddress;
@@ -170,7 +176,7 @@ function isSwapProgram(program: string): boolean {
  * changes to what the swap declares: so it must declare what arrives, and may only contain
  * instructions whose effect those changes show.
  */
-function swapRefusal(grant: SolanaGrant, intent: SolanaWriteIntent): string | undefined {
+function swapRefusal(grant: SolanaScope, intent: SolanaWriteIntent): string | undefined {
   if (!grant.swaps || !isSwapProgram(intent.to)) {
     return "Swaps are not allowed by this grant.";
   }
