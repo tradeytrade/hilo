@@ -2,7 +2,7 @@ import type { KillSwitch } from "@hilo/engine";
 import type { VaultKind } from "@hilo/graph";
 import { RequestError } from "../http/errors";
 import type { Scheduler } from "../schedules/scheduler";
-import { PolicyError, type Policies } from "./policies";
+import type { Policies } from "./policies";
 
 export interface ToResume {
   readonly vault: VaultKind;
@@ -38,14 +38,9 @@ export async function resumePolicies(
   try {
     await o.policies.resume(vault, ids, password);
   } catch (error) {
-    throw error instanceof PolicyError ? new RequestError(409, error.message) : error;
-  }
-  if (o.killSwitch.tripped) {
-    // Pressed while the password was being checked.
-    for (const id of ids) {
-      o.policies.pause(id, "The kill switch is on.");
-    }
+    // Perhaps it was pressed while the password was being checked: say so.
     refuseWhileKilled();
+    throw error;
   }
   o.scheduler.resumed(grants);
 }

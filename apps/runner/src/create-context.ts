@@ -257,6 +257,9 @@ export function createContext(
     checker,
     unsettled: (walletId) => store.unsettledOf(walletId),
     schedules: () => schedulesUsing(),
+    onRemoved: ({ vault, address }) => {
+      vaults.of(vault).releaseWallet(address);
+    },
   });
   const solanaSwaps = new SolanaSwaps(solana, router, solanaPipeline, solanaWalletOf, solanaPrices);
   const host = config.host === "::1" ? "[::1]" : config.host;

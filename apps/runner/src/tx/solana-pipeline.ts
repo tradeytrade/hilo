@@ -48,7 +48,7 @@ import type { SpendingLimits } from "./limits";
 import {
   PreflightError,
   keepingOutcome,
-  ruleStopped,
+  assertStands,
   sayRule,
   sleep,
   vaultRefusal,
@@ -969,7 +969,7 @@ export class SolanaPipeline {
     if (this.#collected.get(bundleId(origin.runId, key)) === undefined) {
       throw new HiloError("stopped", "The bundle ended before it was signed. Nothing was sent.");
     }
-    this.#ruleStillActive(permit);
+    assertStands(permit);
     this.#beforeSigning(origin);
     const signed = all.map(({ prepared, origin: own }, i) => {
       const authorization = authorizations[i];
@@ -1115,12 +1115,6 @@ export class SolanaPipeline {
     );
   }
 
-  #ruleStillActive(permit: Permit | undefined): void {
-    if (permit !== undefined && this.#o.rules?.isActive(permit.id) !== true) {
-      throw new PreflightError("confirm", "rejected", ruleStopped(permit));
-    }
-  }
-
   async #signAndSend(
     prepared: Prepared,
     authorization: Authorization,
@@ -1146,7 +1140,7 @@ export class SolanaPipeline {
       // Prices and balances may have moved since the dialog opened.
       const again = await this.#simulate(intent, fresh.wire, false);
       this.#withinDeclared(intent, again.changes);
-      this.#ruleStillActive(permit);
+      assertStands(permit);
       if (grantId !== undefined) {
         try {
           this.#o.grants?.useSolana(grantId, intent, costsOf(intent, again.changes));

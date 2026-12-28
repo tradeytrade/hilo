@@ -341,6 +341,56 @@ describe("the scheduler", () => {
     expect(chain.sent).toEqual([]);
   });
 
+  describe("while the password of a grant is being checked", () => {
+    /** Does this once the password was right, just before the grant would start. */
+    function meanwhile(stop: () => Promise<unknown>): void {
+      const { keystore } = runner.ctx;
+      const hold = keystore.holdForGrants.bind(keystore);
+      vi.spyOn(keystore, "holdForGrants").mockImplementationOnce(async (...args) => {
+        await hold(...args);
+        await stop();
+      });
+    }
+    const renew = (id: string) =>
+      runner.call("POST", `/api/v1/schedules/${id}/renew`, {
+        password: TEST_PASSWORD,
+        graph: script(),
+      });
+    const pauseAll = () => runner.call("POST", "/api/v1/auto-signing/pause-all");
+
+    it("pausing the schedule, or everything, wins over its renewal", async () => {
+      await create();
+      const { id } = await only();
+      for (const stop of [() => runner.call("POST", `/api/v1/schedules/${id}/pause`), pauseAll]) {
+        meanwhile(stop);
+        expect((await renew(id)).statusCode).toBe(409);
+        expect(await only()).toMatchObject({ state: "paused" });
+        expect(runner.ctx.grants.list()).toEqual([]);
+      }
+      expect((await renew(id)).statusCode).toBe(200);
+      expect((await only()).state).toBe("active");
+    });
+
+    it("deleting the schedule leaves no grant and no key behind", async () => {
+      await create();
+      const { id } = await only();
+      const release = vi.spyOn(runner.ctx.keystore, "releaseGrant");
+      meanwhile(() => runner.call("DELETE", `/api/v1/schedules/${id}`));
+      expect((await renew(id)).statusCode).toBe(409);
+      expect(await schedules()).toEqual([]);
+      expect(runner.ctx.grants.list()).toEqual([]);
+      const grantIds = release.mock.calls.map(([grantId]) => grantId);
+      expect(grantIds.filter((grantId) => runner.ctx.keystore.holdsGrant(grantId))).toEqual([]);
+    });
+
+    it("pausing everything stops a schedule that is being made", async () => {
+      meanwhile(pauseAll);
+      expect((await create()).statusCode).toBe(409);
+      expect(await schedules()).toEqual([]);
+      expect(runner.ctx.grants.list()).toEqual([]);
+    });
+  });
+
   it("does not start a run while the previous one is still going", async () => {
     await create();
     chain.hideReceiptLookups = 1_000;

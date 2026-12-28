@@ -60,6 +60,8 @@ describe('the daily cap in dollars of "Auto-approve everything" (ADR-0028 §C2)'
       },
     });
     vi.spyOn(runner.ctx.runs, "scriptOf").mockReturnValue({ id: "scr", hash: "v1" });
+    // No network runs here: without this, every send waits for the retries of a refused connection.
+    vi.spyOn(runner.ctx.chains, "dex").mockRejectedValue(new Error("No exchange."));
   };
 
   beforeEach(async () => {

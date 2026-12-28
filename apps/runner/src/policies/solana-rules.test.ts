@@ -54,26 +54,28 @@ describe("auto-signing rules on Solana (ADR-0028 §C)", () => {
     await runner.close();
   });
 
-  async function save(change: Partial<RuleInput> = {}): Promise<void> {
-    const rule: RuleInput = {
-      name: "Pay a friend",
-      vault: "development",
-      networks: [FORK],
-      wallets: [wallet.id],
-      actions: ["transfer"],
-      anyToken: false,
-      caps: [{ chain: FORK, token: "native", perTx: "0.01", perDay: "0.025", total: "0.04" }],
-      recipients: { any: false, ownWallets: false, addresses: [FRIEND] },
-      scripts: "any",
-      overrideLimits: false,
-      hours: 24,
-      ...change,
-    };
+  const input = (change: Partial<RuleInput> = {}): RuleInput => ({
+    name: "Pay a friend",
+    vault: "development",
+    networks: [FORK],
+    wallets: [wallet.id],
+    actions: ["transfer"],
+    anyToken: false,
+    caps: [{ chain: FORK, token: "native", perTx: "0.01", perDay: "0.025", total: "0.04" }],
+    recipients: { any: false, ownWallets: false, addresses: [FRIEND] },
+    scripts: "any",
+    overrideLimits: false,
+    hours: 24,
+    ...change,
+  });
+
+  async function save(change: Partial<RuleInput> = {}): Promise<RuleView> {
     const answer = await runner.call("POST", "/api/v1/auto-signing/rules", {
-      rule,
+      rule: input(change),
       password: TEST_PASSWORD,
     });
     expect(answer.statusCode, answer.body).toBe(200);
+    return answer.json<RuleView>();
   }
 
   const used = async (): Promise<bigint> => {
@@ -184,6 +186,29 @@ describe("auto-signing rules on Solana (ADR-0028 §C)", () => {
       await expect(sell([10_000_000n, 10_000_000n, 10_000_000n])).rejects.toThrow(/Not approved/);
       expect(asked).toBe(2);
       expect(chain.sent).toHaveLength(2);
+    });
+
+    it("stops at the rest when the rule is changed half way", async () => {
+      const { id } = await save({ actions: ["batch-sell"] });
+      const { ruleService, keystore } = runner.ctx;
+      const sign = keystore.signSolanaTransaction.bind(keystore);
+      let edited: Promise<unknown> | undefined;
+      vi.spyOn(keystore, "signSolanaTransaction").mockImplementationOnce((...args) => {
+        const caps = [{ chain: FORK, token: "native", perTx: "0.000000001" } as const];
+        edited = ruleService.update(id, input({ actions: ["batch-sell"], caps }), TEST_PASSWORD);
+        return sign(...args);
+      });
+      const blockhash = chain.latestBlockhash.bind(chain);
+      vi.spyOn(chain, "latestBlockhash").mockImplementation(async () => {
+        await edited;
+        return blockhash();
+      });
+      const outcomes = await sell([1_000n, 2_000n]);
+      expect(outcomes.map(({ status }) => status)).toEqual(["sent", "failed"]);
+      expect(chain.sent).toHaveLength(1);
+      // What was not signed was given back. (The total starts again with the edit; the day does not.)
+      const [rule] = ruleService.list();
+      expect(rule?.caps[0]?.spentToday).toBe(String(1_000n + FEE));
     });
 
     it("gives back what it charged for those it did not sign", async () => {

@@ -31,10 +31,6 @@ export class RuleGate {
     },
   ) {}
 
-  isActive(ruleId: string): boolean {
-    return this.rules.isActive(ruleId);
-  }
-
   async evm(
     runId: string | undefined,
     intent: WriteIntent,

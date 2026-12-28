@@ -213,7 +213,7 @@ export class Keystore {
   #pending: PendingBackup | undefined;
   #timer: ReturnType<typeof setTimeout> | undefined;
   #failures = 0;
-  /** Counts locks by hand, so a grant being approved at that moment does not get its keys. */
+  /** Counts locks by hand: one during a password check wins, and nothing is opened or held. */
   #manualLocks = 0;
   #blockedUntil = 0;
   /** Keys of accounts being created, until their one signature (ADR-0023 §3). Memory only. */
@@ -365,8 +365,10 @@ export class Keystore {
   /** Unlocks with the password. Repeated failures are slowed down. */
   unlock(password: string): Promise<void> {
     return this.#exclusive(async () => {
+      const locks = this.#manualLocks;
       const entropy = await this.#decrypt(password);
       try {
+        this.#assertNotLockedSince(locks);
         this.#open(entropy);
       } finally {
         entropy.fill(0);
@@ -636,9 +638,7 @@ export class Keystore {
       const seed = this.#derive(entropy);
       entropy.fill(0);
       try {
-        if (locks !== this.#manualLocks) {
-          throw new KeystoreError("locked", "The vault was locked meanwhile. Try again.");
-        }
+        this.#assertNotLockedSince(locks);
         for (const { index, family, address } of grants.flatMap(({ wallets }) => wallets)) {
           if ((family === "solana" ? seed.solana : seed).address(index) !== address) {
             throw new KeystoreError("mismatch", "This wallet does not belong to the vault.");
@@ -664,12 +664,31 @@ export class Keystore {
     });
   }
 
+  #assertNotLockedSince(locks: number): void {
+    if (locks !== this.#manualLocks) {
+      throw new KeystoreError("locked", "The vault was locked meanwhile. Try again.");
+    }
+  }
+
   /** Wipes the keys of one grant. */
   releaseGrant(grantId: string): void {
     for (const { key } of this.#grantKeys.get(grantId) ?? []) {
       key.fill(0);
     }
     this.#grantKeys.delete(grantId);
+  }
+
+  /** Wipes one wallet's key wherever it is held: the wallet left Hilo. */
+  releaseWallet(wallet: string): void {
+    for (const [id, held] of this.#grantKeys) {
+      for (const { key } of held.filter(({ address }) => address === wallet)) {
+        key.fill(0);
+      }
+      this.#grantKeys.set(
+        id,
+        held.filter(({ address }) => address !== wallet),
+      );
+    }
   }
 
   releaseAllGrants(): void {

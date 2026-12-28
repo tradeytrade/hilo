@@ -31,7 +31,7 @@ Read this first in a new session; it is meant to be enough without any earlier c
 **This repository** became public on 2026-12-27 and starts with one commit. The work before that was done
 in a private repository, so older pull requests and commits are not here.
 
-**Next:** a short review of Part C, if the owner wants one (ADR-0028). `pnpm demo:auto-signing` shows how
+**Reviewed:** Part C, with its five findings fixed (`docs/reviews/m8-auto-signing-review.md`). `pnpm demo:auto-signing` shows how
 it works; "Part C as built" in the ADR says what differs from the design.
 
 **Mainnet is a normal mode,** always available (the owner, 2026-12-28): no switch, one dialog per send, a limits

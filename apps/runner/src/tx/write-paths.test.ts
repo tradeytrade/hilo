@@ -275,7 +275,7 @@ describe("every on-chain write goes through the pipeline", () => {
       [evm, 1],
       [solana, 2],
     ] as const) {
-      expect(text.split("this.#ruleStillActive(permit);")).toHaveLength(signs + 1);
+      expect(text.split("assertStands(permit);")).toHaveLength(signs + 1);
       // Each authorization by rule names a permit: only `Rules.permit` makes one, charged.
       const mints = [...text.matchAll(/authorizePolicy\(([^)]*)\)/g)].map(([, args]) => args);
       expect(mints.every((args) => args?.endsWith(", permit.id"))).toBe(true);

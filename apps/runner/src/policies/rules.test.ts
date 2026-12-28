@@ -43,6 +43,8 @@ describe("auto-signing rules (ADR-0028 §C)", () => {
     });
     // These transactions belong to a run of this script.
     vi.spyOn(runner.ctx.runs, "scriptOf").mockReturnValue({ id: "scr", hash: "v1" });
+    // No network runs here: without this, every send waits for the retries of a refused connection.
+    vi.spyOn(runner.ctx.chains, "dex").mockRejectedValue(new Error("No exchange."));
   }
 
   beforeEach(async () => {
@@ -304,6 +306,152 @@ describe("auto-signing rules (ADR-0028 §C)", () => {
       await expect(send(pay())).rejects.toThrow(/stopped before this was signed/);
       expect(chain.sent).toEqual([]);
       expect((await list())[0]?.caps[0]?.spentTotal).toBe("0");
+    });
+
+    it("does not sign under the old terms once the rule was changed", async () => {
+      const { id } = await save();
+      const permit = runner.ctx.rules.permit.bind(runner.ctx.rules);
+      let edited: Promise<unknown> | undefined;
+      vi.spyOn(runner.ctx.rules, "permit").mockImplementationOnce((request) => {
+        const answer = permit(request);
+        edited = runner.ctx.ruleService.update(
+          id,
+          input({ caps: [{ chain: BASE, token: "native", perTx: "0.001" }] }),
+          TEST_PASSWORD,
+        );
+        return answer;
+      });
+      const nonce = chain.pendingNonce.bind(chain);
+      vi.spyOn(chain, "pendingNonce").mockImplementation(async (...args) => {
+        await edited;
+        return nonce(...args);
+      });
+      await expect(send(pay())).rejects.toThrow(/changed or stopped before this was signed/);
+      expect(chain.sent).toEqual([]);
+      expect((await list())[0]).toMatchObject({ state: "active", signedToday: 0 });
+    });
+
+    it("signs what was waiting while the same rule was only renewed", async () => {
+      const { id } = await save();
+      const permit = runner.ctx.rules.permit.bind(runner.ctx.rules);
+      let renewed: Promise<unknown> | undefined;
+      vi.spyOn(runner.ctx.rules, "permit").mockImplementationOnce((request) => {
+        const answer = permit(request);
+        renewed = runner.ctx.ruleService.renew(id, 24, TEST_PASSWORD);
+        return answer;
+      });
+      const nonce = chain.pendingNonce.bind(chain);
+      vi.spyOn(chain, "pendingNonce").mockImplementation(async (...args) => {
+        await renewed;
+        return nonce(...args);
+      });
+      await send(pay());
+      expect(chain.sent).toHaveLength(1);
+    });
+
+    describe("while the password is being checked", () => {
+      /** Does this once the password was right, just before the rule would start. */
+      function meanwhile(stop: () => Promise<unknown>): void {
+        const { keystore } = runner.ctx;
+        const hold = keystore.holdForGrants.bind(keystore);
+        vi.spyOn(keystore, "holdForGrants").mockImplementationOnce(async (...args) => {
+          await hold(...args);
+          await stop();
+        });
+      }
+      const pauseAll = () => runner.call("POST", "/api/v1/auto-signing/pause-all");
+      const renew = (id: string) =>
+        runner.call("POST", `${RULES}/${id}/renew`, { hours: 24, password: TEST_PASSWORD });
+
+      async function staysStopped(id: string, state: string | undefined): Promise<void> {
+        expect((await list()).find((rule) => rule.id === id)?.state).toBe(state);
+        expect(runner.ctx.keystore.holdsGrant(id)).toBe(false);
+        await asks(pay());
+      }
+
+      it("a pause wins over a renewal and over an edit", async () => {
+        const { id } = await save();
+        meanwhile(() => runner.call("POST", `${RULES}/${id}/pause`));
+        expect((await renew(id)).statusCode).toBe(409);
+        await staysStopped(id, "paused");
+        meanwhile(pauseAll);
+        const body = { rule: input(), password: TEST_PASSWORD };
+        expect((await runner.call("PUT", `${RULES}/${id}`, body)).statusCode).toBe(409);
+        await staysStopped(id, "paused");
+      });
+
+      it("a pause wins over resuming, even of what is already paused", async () => {
+        const { id } = await save();
+        await pauseAll();
+        meanwhile(pauseAll);
+        expect((await resume([id])).statusCode).toBe(409);
+        await staysStopped(id, "paused");
+      });
+
+      it("a pause of everything stops a rule that is being made", async () => {
+        meanwhile(pauseAll);
+        const made = await runner.call("POST", RULES, { rule: input(), password: TEST_PASSWORD });
+        expect(made.statusCode).toBe(409);
+        expect(await list()).toEqual([]);
+        await asks(pay());
+      });
+
+      it("a deleted rule does not come back", async () => {
+        const { id } = await save();
+        meanwhile(() => runner.call("DELETE", `${RULES}/${id}`));
+        expect((await renew(id)).statusCode).toBe(409);
+        await staysStopped(id, undefined);
+      });
+
+      it("nor while the tokens of its new version are read", async () => {
+        const { id } = await save();
+        vi.spyOn(runner.ctx.chains, "tokenInfo").mockImplementationOnce(async () => {
+          await runner.call("DELETE", `${RULES}/${id}`);
+          return { symbol: "USDC", decimals: 6 } as never;
+        });
+        const native = { chain: BASE, token: "native", perTx: "0.1" } as const;
+        const answer = await runner.call("PUT", `${RULES}/${id}`, {
+          rule: input({ caps: [native, { chain: BASE, token: TOKEN, perTx: "1" }] }),
+          password: TEST_PASSWORD,
+        });
+        expect(answer.statusCode, answer.body).toBe(409);
+        await staysStopped(id, undefined);
+      });
+
+      it("an edit that lost to a pause leaves a rule resumed since as it is", async () => {
+        const { id } = await save();
+        vi.spyOn(runner.ctx.chains, "tokenInfo").mockImplementationOnce(async () => {
+          await runner.call("POST", `${RULES}/${id}/pause`);
+          expect((await resume([id])).statusCode).toBe(200);
+          return { symbol: "USDC", decimals: 6 } as never;
+        });
+        const native = { chain: BASE, token: "native", perTx: "0.1" } as const;
+        const answer = await runner.call("PUT", `${RULES}/${id}`, {
+          rule: input({ caps: [native, { chain: BASE, token: TOKEN, perTx: "1" }] }),
+          password: TEST_PASSWORD,
+        });
+        expect(answer.statusCode, answer.body).toBe(409);
+        await send(pay());
+        expect(asked).toEqual([]);
+      });
+
+      it("the kill switch wins, even if it was reset at once", async () => {
+        const { id } = await save();
+        meanwhile(() => {
+          runner.ctx.emergency.press("test");
+          return Promise.resolve();
+        });
+        expect((await renew(id)).body).toMatch(/kill switch is on/);
+        runner.ctx.emergency.reset();
+        await staysStopped(id, "paused");
+        meanwhile(() => {
+          runner.ctx.emergency.press("test");
+          runner.ctx.emergency.reset();
+          return Promise.resolve();
+        });
+        expect((await renew(id)).statusCode).toBe(409);
+        await staysStopped(id, "paused");
+      });
     });
 
     it("a lock by hand and the kill switch pause every rule", async () => {

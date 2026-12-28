@@ -273,8 +273,15 @@ export function sayRule(origin: Pick<Origin, "report">, permit: Permit | undefin
   }
 }
 
-export function ruleStopped({ name }: Permit): string {
-  return `The rule "${name}" stopped before this was signed, so nothing was sent. Run it again.`;
+function ruleStopped({ name }: Permit): string {
+  return `The rule "${name}" was changed or stopped before this was signed, so nothing was sent. Run it again.`;
+}
+
+/** It was charged before this wallet's turn came: the rule may have been paused or changed since. */
+export function assertStands(permit: Permit | undefined): void {
+  if (permit?.stands() === false) {
+    throw new PreflightError("confirm", "rejected", ruleStopped(permit));
+  }
 }
 
 /** "0.01 POL": an amount of the network's own coin. */
@@ -460,7 +467,7 @@ export class TxPipeline {
           permit,
         );
         await this.#simulateAgain(intent.chainKey, call);
-        this.#ruleStillActive(permit);
+        assertStands(permit);
         if (grantId !== undefined && permit === undefined) {
           try {
             this.#o.grants?.use(grantId, intent, counted(intent), maxFee);
@@ -1004,13 +1011,6 @@ export class TxPipeline {
       fee: { amount: maxFee, text: coins(intent.chainKey, maxFee) },
       preauthorized,
     }).stepUp;
-  }
-
-  /** It was charged before this wallet's turn came: it may have been paused since. */
-  #ruleStillActive(permit: Permit | undefined): void {
-    if (permit !== undefined && this.#o.rules?.isActive(permit.id) !== true) {
-      throw new PreflightError("confirm", "rejected", ruleStopped(permit));
-    }
   }
 
   /**

@@ -261,7 +261,11 @@ A scheduled run has no one to confirm it, so it signs only within a **grant** ap
   24 hours across all wallets and networks; you can change or remove that. With the cap, a transaction
   whose value is unknown is not signed. Turning it off and on, renewing it or a restart do not reset
   what it counted.
-- Keys are held like a grant's: in memory, only while the rule is active, wiped by the same events.
+- Keys are held like a grant's: in memory, only while the rule is active, wiped by the same events, and
+  one wallet's when it is removed from Hilo.
+- **A stop wins over a start.** A pause, a deletion, a manual lock or the kill switch while a password is being
+  checked leaves the rule, the schedule or the vault off. Editing a rule also stops what it had matched but
+  not signed yet ([review](reviews/m8-auto-signing-review.md)).
 - While a rule is active, whoever holds a session of the editor can run a script it covers, without the
   password. Naming a script does not change that unless the rule is **pinned** to its current version (the default):
   the runner knows an unpinned script by its ID only. The rule's amounts are the most it can cost.

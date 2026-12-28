@@ -109,7 +109,9 @@ export class RuleService {
   }
 
   async #save(id: string, input: RuleInput, password: string): Promise<RuleView> {
-    return this.#start(id, await this.#rule(input), input.hours, password);
+    // From before its tokens are read: a pause or a deletion meanwhile wins.
+    const interrupted = this.o.policies.watch(input.vault, id);
+    return this.#start(id, await this.#rule(input), input.hours, password, interrupted);
   }
 
   /** The same rule for longer, with its total from zero. What it spent in 24 hours still counts. */
@@ -140,7 +142,13 @@ export class RuleService {
     return this.#start(EVERYTHING[vault], rule, hours, password);
   }
 
-  async #start(id: string, rule: Rule, hours: number, password: string): Promise<RuleView> {
+  async #start(
+    id: string,
+    rule: Rule,
+    hours: number,
+    password: string,
+    interrupted?: () => boolean,
+  ): Promise<RuleView> {
     this.#refuseWhileKilled();
     const most = maxHours(rule);
     if (!(hours > 0 && hours <= most)) {
@@ -154,14 +162,16 @@ export class RuleService {
     }
     const startedAt = this.#now();
     const expiresAt = startedAt + hours * HOUR_MS;
-    await this.o.policies.activate(
-      { id, kind: "rule", vault: rule.vault, definition: rule, startedAt, expiresAt },
-      password,
-    );
-    if (this.o.killSwitch.tripped) {
-      // Pressed while the password was being checked: its trip already paused the others.
-      this.o.policies.pause(id, "The kill switch is on.");
+    try {
+      await this.o.policies.activate(
+        { id, kind: "rule", vault: rule.vault, definition: rule, startedAt, expiresAt },
+        password,
+        interrupted,
+      );
+    } catch (error) {
+      // Perhaps it was pressed while the password was being checked: say so.
       this.#refuseWhileKilled();
+      throw error;
     }
     return this.#view(this.#find(id));
   }

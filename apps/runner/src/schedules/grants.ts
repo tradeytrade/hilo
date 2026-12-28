@@ -111,8 +111,22 @@ export class Grants {
     private readonly now: () => number = () => Date.now(),
   ) {}
 
+  /** See `Policies.watch`: a schedule stopped by its own ID while its grant is being made. */
+  watch(vault: VaultKind, scheduleId: string): () => boolean {
+    return this.policies.watch(vault, scheduleId);
+  }
+
+  interrupt(scheduleId: string): void {
+    this.policies.interrupt(scheduleId);
+  }
+
   /** Checks the password and holds the wallet's key. The hours are capped at 30 days. */
-  async create(scope: GrantScope, hours: number, password: string): Promise<Grant> {
+  async create(
+    scope: GrantScope,
+    hours: number,
+    password: string,
+    interrupted?: () => boolean,
+  ): Promise<Grant> {
     if (!(hours > 0 && hours <= MAX_GRANT_HOURS)) {
       throw new GrantError(
         `A grant lasts between 1 hour and ${String(MAX_GRANT_HOURS / 24)} days.`,
@@ -140,6 +154,7 @@ export class Grants {
           expiresAt: startedAt + hours * 3_600_000,
         },
         password,
+        interrupted,
       ),
     );
     if (grant === undefined) {

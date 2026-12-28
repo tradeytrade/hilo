@@ -478,6 +478,7 @@ export class Scheduler {
 
   pause(id: string): ScheduleView {
     const schedule = this.#find(id);
+    this.o.grants.interrupt(id);
     this.#pause(schedule, "Paused in the editor.", { tell: false });
     this.#save();
     return this.#view(id);
@@ -485,6 +486,7 @@ export class Scheduler {
 
   remove(id: string): void {
     const schedule = this.#find(id);
+    this.o.grants.interrupt(id);
     if (schedule.grantId !== undefined) {
       this.o.grants.end(schedule.grantId, "The schedule was deleted.");
     }
@@ -503,7 +505,8 @@ export class Scheduler {
       this.#schedules.filter(({ mode }) => (vaultOfNetwork(mode) === vault) === of),
     ) as [StoredSchedule[], StoredSchedule[]];
     this.#schedules = kept;
-    for (const { grantId } of gone) {
+    for (const { id, grantId } of gone) {
+      this.o.grants.interrupt(id);
       if (grantId !== undefined) {
         this.o.grants.end(grantId, reason);
       }
@@ -793,6 +796,8 @@ export class Scheduler {
       throw new RequestError(400, "The script's network is unknown.");
     }
     const { request } = schedule;
+    // From before its tokens are read: a pause or a deletion meanwhile wins.
+    const interrupted = this.o.grants.watch(vaultOfNetwork(schedule.mode), schedule.id);
     const scope =
       chain.family === "evm"
         ? await this.#evmScope(schedule, graph, chain)
@@ -802,14 +807,11 @@ export class Scheduler {
     }
     let grant;
     try {
-      grant = await this.o.grants.create(scope, request.hours, password);
+      grant = await this.o.grants.create(scope, request.hours, password, interrupted);
     } catch (error) {
+      // Perhaps it was pressed while the password was being checked: say so.
+      this.#refuseWhileKilled();
       throw error instanceof GrantError ? new RequestError(400, error.message) : error;
-    }
-    if (this.o.killSwitch.tripped) {
-      // Pressed while the password was being checked: its trip already ended the other grants.
-      this.o.grants.end(grant.id, "The kill switch is on.");
-      throw new RequestError(409, "The kill switch is on. Reset it before granting a schedule.");
     }
     schedule.grantId = grant.id;
     schedule.state = "active";

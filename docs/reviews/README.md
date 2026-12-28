@@ -8,6 +8,7 @@ an outside party. Every report ends with what was done about its findings.
 - [Milestone 6](m6-security-review.md): schedules and signing while you are away.
 - [Milestone 7](m7-mint-key-review.md): the temporary key of a new Solana account.
 - [Milestone 8](m8-mainnet-review.md): sending on mainnet, and what the fork tests cannot prove.
+- [Milestone 8, auto-signing](m8-auto-signing-review.md): rules and schedule grants, their caps, stops and keys.
 
 They were written before this repository was public, so the branches and line numbers they name are those of
 the code at that time and cannot be looked up here.

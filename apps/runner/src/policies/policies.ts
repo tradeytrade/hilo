@@ -1,4 +1,4 @@
-import { vaultOfChain, type VaultKind } from "@hilo/graph";
+import { VAULT_KINDS, vaultOfChain, type VaultKind } from "@hilo/graph";
 import { eq, inArray } from "drizzle-orm";
 import type { HiloDatabase } from "../db/database";
 import { policies, policySpends } from "../db/schema";
@@ -59,6 +59,9 @@ export class PolicyError extends Error {
   }
 }
 
+const INTERRUPTED =
+  "It was paused or deleted while the password was being checked, so it stays off. Turn it on again if you still want it.";
+
 /** Bigints as `{"$n": "123"}`, so a stored definition reads back as it was. */
 function toJson(definition: Policy["definition"]): string {
   return JSON.stringify(definition, (_key, value: unknown) =>
@@ -83,6 +86,8 @@ export class Policies {
   readonly #spent = new Map<string, Entry[]>();
   readonly #restarted: string[] = [];
   readonly #listeners = new Set<PolicyStop>();
+  /** Counts what stops something, by its ID or its whole vault: see `watch`. */
+  readonly #stops = new Map<string, number>();
   #stopped = false;
 
   constructor(
@@ -128,11 +133,40 @@ export class Policies {
     this.#stopped = true;
   }
 
-  /** Checks the vault's password, holds the keys and starts it. One with the same ID is replaced. */
-  async activate(policy: NewPolicy, password: string): Promise<Policy> {
-    await this.vaults
-      .of(policy.vault)
-      .holdForGrants([{ id: policy.id, wallets: this.walletsOf(policy) }], password);
+  /**
+   * For whatever starts something and has to wait first, for a password check or the network: tells
+   * whether it was paused or deleted since this call. A stop always wins over a start under way.
+   */
+  watch(vault: VaultKind, id: string): () => boolean {
+    const count = (): number => (this.#stops.get(id) ?? 0) + (this.#stops.get(vault) ?? 0);
+    const before = count();
+    return () => count() !== before;
+  }
+
+  /** Stops whatever is starting under this ID (or in this vault). */
+  interrupt(id: string): void {
+    this.#stops.set(id, (this.#stops.get(id) ?? 0) + 1);
+  }
+
+  /**
+   * Checks the vault's password, holds the keys and starts it. One with the same ID is replaced.
+   * `interrupted` comes from `watch`, if the request began earlier than this call.
+   */
+  async activate(
+    policy: NewPolicy,
+    password: string,
+    interrupted = this.watch(policy.vault, policy.id),
+  ): Promise<Policy> {
+    if (interrupted()) {
+      // Before its keys are touched: it may have been resumed since, and then it keeps them.
+      throw new PolicyError(INTERRUPTED);
+    }
+    const keystore = this.vaults.of(policy.vault);
+    await keystore.holdForGrants([{ id: policy.id, wallets: this.walletsOf(policy) }], password);
+    if (interrupted()) {
+      keystore.releaseGrant(policy.id);
+      throw new PolicyError(INTERRUPTED);
+    }
     const active: Policy = { ...policy, state: "active", reason: undefined, warned: 0 };
     const row = {
       kind: policy.kind,
@@ -167,15 +201,19 @@ export class Policies {
         }
         return policy;
       });
+    const watches = ids.map((id) => this.watch(vault, id));
     const keystore = this.vaults.of(vault);
     await keystore.holdForGrants(
       paused().map((policy) => ({ id: policy.id, wallets: this.walletsOf(policy) })),
       password,
     );
-    // The password check is slow: one may have ended meanwhile, and then no key stays.
+    // The password check is slow: one may have been stopped meanwhile, and then no key stays.
     let ready;
     try {
       ready = paused();
+      if (watches.some((interrupted) => interrupted())) {
+        throw new PolicyError(INTERRUPTED);
+      }
     } catch (error) {
       for (const id of ids) {
         keystore.releaseGrant(id);
@@ -241,6 +279,7 @@ export class Policies {
 
   /** Wipes its keys. It keeps what it spent and its expiry, for `resume`. */
   pause(id: string, reason: string): void {
+    this.interrupt(id);
     const policy = this.#all.get(id);
     if (policy === undefined) {
       return;
@@ -254,6 +293,9 @@ export class Policies {
 
   /** Every active policy, or those of one vault. */
   pauseAll(reason: string, vault?: VaultKind): void {
+    for (const kind of vault === undefined ? VAULT_KINDS : [vault]) {
+      this.interrupt(kind);
+    }
     for (const policy of [...this.#all.values()]) {
       if (vault === undefined || policy.vault === vault) {
         this.pause(policy.id, reason);
@@ -263,6 +305,7 @@ export class Policies {
 
   /** Forgets the policy and, unless told to keep it, what it spent. */
   end(id: string, reason: string, { keepSpent = false } = {}): void {
+    this.interrupt(id);
     const policy = this.#all.get(id);
     if (policy === undefined) {
       return;
@@ -284,6 +327,7 @@ export class Policies {
   }
 
   endAll(reason: string, vault: VaultKind): void {
+    this.interrupt(vault);
     for (const policy of [...this.#all.values()]) {
       if (policy.vault === vault) {
         this.end(policy.id, reason);

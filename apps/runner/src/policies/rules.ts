@@ -23,6 +23,11 @@ export interface Permit {
   readonly id: string;
   readonly name: string;
   readonly overridesLimits: boolean;
+  /**
+   * Whether the rule may still sign, on the terms this was charged under: it was not paused, deleted,
+   * changed or expired since. Resuming or renewing it changes no terms.
+   */
+  readonly stands: () => boolean;
   /** Nothing was signed after all: takes the charge back. Harmless twice. */
   readonly release: () => void;
   /** The same for each transaction, in the order asked: one of a batch may fail on its own. */
@@ -56,11 +61,6 @@ export class Rules {
     return vaultOfChain(chain) === "mainnet" && this.policies.get(id) !== undefined;
   }
 
-  /** Whether a rule may still sign: it was not paused, deleted or expired since it was charged. */
-  isActive(id: string): boolean {
-    return this.policies.get(id) !== undefined;
-  }
-
   /**
    * The narrowest active rule that covers all of these, charged for them in the same step: nothing
    * runs between the check and the charge, so two sends cannot both use what is left.
@@ -87,6 +87,7 @@ export class Rules {
             id,
             name: definition.name,
             overridesLimits: definition.overrideLimits,
+            stands: () => this.policies.get(id)?.definition === definition,
             release: () => {
               takeBack(found);
             },

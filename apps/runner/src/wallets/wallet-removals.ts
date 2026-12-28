@@ -35,6 +35,8 @@ export interface WalletRemovalsOptions {
   readonly checker: WalletChecker;
   readonly unsettled: (walletId: string) => readonly TxRow[];
   readonly schedules: () => readonly ScheduleUse[];
+  /** It left Hilo: no rule needs its key any more. */
+  readonly onRemoved?: (wallet: WalletRow) => void;
   readonly now?: () => number;
 }
 
@@ -122,6 +124,7 @@ export class WalletRemovals {
       return { ...review, removed: false };
     }
     this.o.wallets.archive(id);
+    this.o.onRemoved?.(wallet);
     this.#checks.delete(id);
     return { ...review, removed: true };
   }
