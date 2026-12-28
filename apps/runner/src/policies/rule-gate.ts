@@ -2,6 +2,8 @@ import type { Address } from "viem";
 import type { WriteIntent } from "../tx/pipeline";
 import type { SolanaWriteIntent } from "../tx/solana-pipeline";
 import { evmFacts, solanaFacts, type ScriptFacts, type TxFacts } from "./facts";
+import type { Dollars } from "../prices/dollars";
+import { leaving } from "./match";
 import type { RuleAnswer, Rules } from "./rules";
 
 const NONE: RuleAnswer = { permit: undefined, note: undefined };
@@ -24,6 +26,8 @@ export class RuleGate {
       readonly scriptOf: (runId: string) => ScriptFacts | undefined;
       /** The network's exchange, once its contracts were checked. */
       readonly routerOf: (chainKey: string) => Promise<Address | undefined>;
+      /** What tokens are worth, for the preset's cap in dollars (§C2). */
+      readonly dollars: Pick<Dollars, "valueOf">;
     },
   ) {}
 
@@ -67,10 +71,18 @@ export class RuleGate {
     return runId === undefined || !active ? undefined : this.o.scriptOf(runId);
   }
 
-  #ask(facts: readonly (TxFacts | undefined)[], aboveLimits: boolean): RuleAnswer {
-    const transactions = facts.filter((each) => each !== undefined);
-    return transactions.length === facts.length
-      ? this.rules.permit({ transactions, aboveLimits })
-      : NONE;
+  async #ask(facts: readonly (TxFacts | undefined)[], aboveLimits: boolean): Promise<RuleAnswer> {
+    const known = facts.filter((each) => each !== undefined);
+    if (known.length !== facts.length) {
+      return NONE;
+    }
+    const transactions = await Promise.all(
+      known.map(async (tx) =>
+        this.rules.countsDollars(tx.chain)
+          ? { ...tx, value: await this.o.dollars.valueOf(tx.chain, leaving(tx)) }
+          : tx,
+      ),
+    );
+    return this.rules.permit({ transactions, aboveLimits });
   }
 }

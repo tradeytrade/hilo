@@ -11,6 +11,7 @@ const Renew = z.object({ hours: z.number().positive(), password: Password });
 const Everything = z.object({
   vault: z.enum(VAULT_KINDS),
   overrideLimits: z.boolean(),
+  capUsd: z.string().trim().max(20).optional(),
   hours: z.number().positive(),
   password: Password,
 });

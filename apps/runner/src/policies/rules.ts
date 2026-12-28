@@ -1,4 +1,4 @@
-import type { VaultKind } from "@hilo/graph";
+import { vaultOfChain, type VaultKind } from "@hilo/graph";
 import type { TxFacts } from "./facts";
 import { leaving, mismatch, type RuleLedger } from "./match";
 import type { Policies, Policy } from "./policies";
@@ -45,6 +45,15 @@ export class Rules {
 
   list(): RulePolicy[] {
     return this.policies.list().filter((policy) => policy.kind === "rule");
+  }
+
+  /**
+   * Whether what is signed on this network has to be valued in dollars: also while the preset has no
+   * cap, so that one added later counts the last 24 hours.
+   */
+  countsDollars(chain: string): boolean {
+    const id = EVERYTHING.mainnet;
+    return vaultOfChain(chain) === "mainnet" && this.policies.get(id) !== undefined;
   }
 
   /** Whether a rule may still sign: it was not paused, deleted or expired since it was charged. */
@@ -107,7 +116,13 @@ export class Rules {
       undo.push(
         this.policies.charge(
           policy.id,
-          [...leaving(tx)].map(([token, amount]) => ({ chain: tx.chain, token, amount })),
+          [...leaving(tx)].map(([token, amount]) => ({
+            chain: tx.chain,
+            token,
+            amount,
+            // Once per transaction: each has a native charge, for its fee.
+            ...(token === "native" && typeof tx.value === "bigint" ? { microUsd: tx.value } : {}),
+          })),
         ),
       );
     }
@@ -118,6 +133,7 @@ export class Rules {
     const own = this.own(vault);
     return {
       spent: (chain, token, since) => this.policies.spent(id, chain, token, since),
+      spentUsd: (since) => this.policies.spentUsd(id, since),
       startedAt,
       now: this.now(),
       isOwn: (address) => own.has(address) || own.has(address.toLowerCase()),

@@ -5,6 +5,8 @@ export type { MainnetSource } from "./mainnet-reader";
 export type { TokenAccount } from "./solana/token-accounts";
 export { ChainError, RevertedError, revertReason } from "./errors";
 export { maxDataFee, paidDataFee } from "./data-fee";
+export { NATIVE_USD_FEEDS, nativeUsdPrice } from "./native-price";
+export type { NativeUsdPrice, UsdFeed } from "./native-price";
 export type { DataFeeRequest } from "./data-fee";
 export { DEX_SOURCES, V3_DEXES, contractsOf } from "./v3-dex/deployments";
 export type { V3Deployment } from "./v3-dex/deployments";

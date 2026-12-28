@@ -37,6 +37,8 @@ export interface Charge {
   /** `native`, or a token address (lowercase on EVM) or mint. */
   readonly token: string;
   readonly amount: bigint;
+  /** The dollar value of its whole transaction, on one of its charges. */
+  readonly microUsd?: bigint | undefined;
 }
 
 interface Entry extends Charge {
@@ -102,11 +104,18 @@ export class Policies {
         this.#store(policy);
       }
     }
-    for (const { id: row, policyId, chain, token, amount, at } of db
+    for (const { id: row, policyId, chain, token, amount, microUsd, at } of db
       .select()
       .from(policySpends)
       .all()) {
-      this.#entries(policyId).push({ row, chain, token, amount: BigInt(amount), at });
+      this.#entries(policyId).push({
+        row,
+        chain,
+        token,
+        amount: BigInt(amount),
+        microUsd: microUsd === null ? undefined : BigInt(microUsd),
+        at,
+      });
     }
   }
 
@@ -277,6 +286,13 @@ export class Policies {
       .reduce((sum, { amount }) => sum + amount, 0n);
   }
 
+  /** The dollar value of what it signed since a moment, in millionths, on every network. */
+  spentUsd(id: string, since: number): bigint {
+    return this.#entries(id)
+      .filter(({ at }) => at >= since)
+      .reduce((sum, { microUsd = 0n }) => sum + microUsd, 0n);
+  }
+
   /** How many transactions a rule signed since a moment: each has one native charge, for its fee. */
   signed(id: string, since: number): number {
     return this.#entries(id).filter(({ token, at }) => token === "native" && at >= since).length;
@@ -299,7 +315,13 @@ export class Policies {
         .map((charge): Entry => {
           const { lastInsertRowid } = t
             .insert(policySpends)
-            .values({ ...charge, policyId: id, amount: charge.amount.toString(), at })
+            .values({
+              ...charge,
+              policyId: id,
+              amount: charge.amount.toString(),
+              microUsd: charge.microUsd?.toString() ?? null,
+              at,
+            })
             .run();
           return { ...charge, row: Number(lastInsertRowid), at };
         }),

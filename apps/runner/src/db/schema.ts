@@ -135,5 +135,7 @@ export const policySpends = sqliteTable("policy_spends", {
   /** `native`, or a token address (lowercase on EVM) or mint. */
   token: text("token").notNull(),
   amount: text("amount").notNull(),
+  /** What its whole transaction was worth, in millionths of a dollar, where a cap counts them. */
+  microUsd: text("micro_usd"),
   at: integer("at").notNull(),
 });

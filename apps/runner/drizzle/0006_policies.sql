@@ -15,5 +15,6 @@ CREATE TABLE `policy_spends` (
 	`chain` text NOT NULL,
 	`token` text NOT NULL,
 	`amount` text NOT NULL,
+	`micro_usd` text,
 	`at` integer NOT NULL
 );

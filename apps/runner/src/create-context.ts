@@ -46,6 +46,7 @@ import { MeteoraProvider } from "./tokens/meteora-provider";
 import { NativeProvider } from "./tokens/native-provider";
 import { PumpLaunchpad } from "./tokens/pump-launchpad";
 import { PumpProvider } from "./tokens/pump-provider";
+import { Dollars } from "./prices/dollars";
 import { SolanaPrices } from "./prices/solana-prices";
 import { SwapRouter } from "./tokens/swap-router";
 import { TokenActions } from "./tokens/token-actions";
@@ -74,6 +75,8 @@ export function createContext(
     readonly pollMs?: number;
     /** Tests replace Telegram. */
     readonly notifier?: Notifier;
+    /** Tests replace the dollar prices. */
+    readonly dollars?: Pick<Dollars, "valueOf">;
   } = {},
 ): CreatedContext {
   const dir = ensureDataDir(config.dataDir);
@@ -162,6 +165,9 @@ export function createContext(
         ({ router: address }) => address,
         () => undefined,
       ),
+    dollars: {
+      valueOf: (key, amounts) => (txOptions.dollars ?? dollars).valueOf(key, amounts),
+    },
   });
   const ruleService = new RuleService({
     policies,
@@ -230,6 +236,7 @@ export function createContext(
     jupiter,
     launch: (chainKey, token) => router.launch(chainKey, token),
   });
+  const dollars: Dollars = new Dollars({ chains, solana, prices: solanaPrices });
   const solanaBundles = new SolanaBundles(solanaPipeline);
   const solanaActions = new SolanaActions(solana, solanaPipeline, solanaWalletOf);
   // Set once the scheduler exists: a schedule that uses a wallet keeps it (ADR-0025 §4).

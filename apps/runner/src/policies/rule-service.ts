@@ -36,7 +36,7 @@ export interface CapView extends Omit<TokenCap, "perTx" | "perDay" | "total"> {
 }
 
 /** A rule as the editor shows it. Amounts are base units, as decimal strings. */
-export interface RuleView extends Omit<Rule, "caps"> {
+export interface RuleView extends Omit<Rule, "caps" | "capMicroUsd"> {
   readonly id: string;
   readonly state: RulePolicy["state"];
   readonly reason: string | undefined;
@@ -47,12 +47,28 @@ export interface RuleView extends Omit<Rule, "caps"> {
   readonly caps: readonly CapView[];
   /** How many transactions it signed in the last 24 hours. */
   readonly signedToday: number;
+  /** The preset's cap in dollars and what counts toward it, in millionths. */
+  readonly capMicroUsd: string | undefined;
+  readonly microUsdToday: string;
 }
 
 export interface EverythingInput {
   readonly vault: VaultKind;
   readonly overrideLimits: boolean;
+  /** "100" or "99.50". On mainnet only: test coins are worth nothing. Undefined is no cap. */
+  readonly capUsd?: string | undefined;
   readonly hours: number;
+}
+
+function parseDollars(vault: VaultKind, text: string): bigint {
+  if (vault !== "mainnet") {
+    throw new RequestError(400, "A cap in dollars is for mainnet: test coins are worth nothing.");
+  }
+  const cap = /^\d{1,12}(\.\d{1,2})?$/.test(text) ? parseUnits(text, 6) : 0n;
+  if (cap === 0n) {
+    throw new RequestError(400, "Write the cap in dollars, like 100 or 99.50.");
+  }
+  return cap;
 }
 
 /** Makes and changes the owner's rules. Whatever lets one sign takes the vault's password. */
@@ -101,9 +117,10 @@ export class RuleService {
 
   /** The preset "Auto-approve everything" of one vault (ADR-0028 §C2). */
   everything(
-    { vault, overrideLimits, hours }: EverythingInput,
+    { vault, overrideLimits, capUsd, hours }: EverythingInput,
     password: string,
   ): Promise<RuleView> {
+    const cap = capUsd === undefined ? undefined : parseDollars(vault, capUsd);
     const rule: Rule = {
       name: "Auto-approve everything",
       vault,
@@ -116,6 +133,7 @@ export class RuleService {
       recipients: { any: true, ownWallets: true, addresses: [] },
       scripts: "any",
       overrideLimits,
+      ...(cap === undefined ? {} : { capMicroUsd: cap }),
     };
     return this.#start(EVERYTHING[vault], rule, hours, password);
   }
@@ -309,6 +327,8 @@ export class RuleService {
       expiresAt,
       maxHours: maxHours(definition),
       signedToday: policies.signed(id, day),
+      capMicroUsd: definition.capMicroUsd?.toString(),
+      microUsdToday: policies.spentUsd(id, day).toString(),
       caps: definition.caps.map((cap) => ({
         ...cap,
         perTx: cap.perTx?.toString(),

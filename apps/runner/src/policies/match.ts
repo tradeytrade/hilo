@@ -9,6 +9,8 @@ const DAY_MS = 24 * 3_600_000;
 export interface RuleLedger {
   /** Base units of a token that left under this rule since a moment. */
   readonly spent: (chain: string, token: string, since: number) => bigint;
+  /** Millionths of a dollar that left under this rule since a moment, on every network. */
+  readonly spentUsd: (since: number) => bigint;
   readonly startedAt: number;
   readonly now: number;
   /** Whether an address is one of the wallets of the rule's vault. */
@@ -111,7 +113,24 @@ function overUsed(rule: Rule, tx: TxFacts, ledger: RuleLedger): Mismatch | undef
       return capped(`more than ${text(cap, cap.total)} in total`);
     }
   }
-  return undefined;
+  return overDollars(rule, tx, ledger);
+}
+
+/** The preset's cap in dollars. Without a value it cannot be counted, so it is asked (§C2). */
+function overDollars(
+  { capMicroUsd: cap }: Rule,
+  { value }: TxFacts,
+  ledger: RuleLedger,
+): Mismatch | undefined {
+  if (cap === undefined) {
+    return undefined;
+  }
+  if (typeof value !== "bigint") {
+    return capped(`what has no dollar price now (${value?.missing ?? "unknown"})`);
+  }
+  return ledger.spentUsd(ledger.now - DAY_MS) + value > cap
+    ? capped(`more than $${formatUnits(cap, 6)} in 24 hours`)
+    : undefined;
 }
 
 function text({ symbol, decimals }: TokenCap, amount: bigint): string {

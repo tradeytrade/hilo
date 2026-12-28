@@ -1,4 +1,11 @@
-import { V3_DEXES, evmForks, startFork, type AnvilInstance, type ForkConfig } from "@hilo/chain";
+import {
+  V3_DEXES,
+  evmForks,
+  nativeUsdPrice,
+  startFork,
+  type AnvilInstance,
+  type ForkConfig,
+} from "@hilo/chain";
 import {
   GraphSchema,
   STABLECOINS,
@@ -112,6 +119,13 @@ describe.each(networks.map((config) => [config.name, config] as const))("%s", (_
   const line = (label: string): string | undefined =>
     confirmations.asked.at(-1)?.lines.find(([name]) => name === label)?.[1];
   const ok = { status: "succeeded", message: undefined };
+
+  it("reads what its coin is worth from the recorded feed", async () => {
+    // The fork's copy of the feed is as old as the block it was started from.
+    const { answer, decimals } = await nativeUsdPrice(runner.ctx.chains, key, Date.now());
+    expect(decimals).toBe(8);
+    expect(answer).toBeGreaterThan(0n);
+  });
 
   it("finds the recorded exchange and stablecoin", async () => {
     expect(await runner.ctx.chains.dex(key)).toBe(V3_DEXES[key]);

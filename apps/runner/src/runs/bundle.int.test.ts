@@ -187,7 +187,7 @@ describe.skipIf(findSurfpool() === undefined)("Bundle on a local Surfpool", () =
       recipients: [savings.address],
     });
     expect(result.status).toBe("failed");
-    expect(result.message).toMatch(/A schedule cannot send a Bundle/);
+    expect(result.message).toMatch(/A schedule's grant does not cover a Bundle/);
     expect(rows()).toEqual([]);
   });
 });

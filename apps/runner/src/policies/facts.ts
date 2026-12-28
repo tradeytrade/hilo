@@ -1,5 +1,6 @@
 import { findChain } from "@hilo/graph";
 import { maxUint256, type Address } from "viem";
+import type { DollarValue } from "../prices/dollars";
 import { evmTargetRefusal } from "../schedules/evm-grant-check";
 import { solanaTargetRefusal } from "../schedules/solana-grant-check";
 import type { WriteIntent } from "../tx/pipeline";
@@ -31,6 +32,8 @@ export interface TxFacts {
   /** Network fees at their most, and account rent, in the native coin. */
   readonly costs: bigint;
   readonly script: ScriptFacts;
+  /** What leaves the wallet in dollars, where a cap counts them. */
+  readonly value?: DollarValue;
 }
 
 const ACTION: Partial<Record<TxPurpose, RuleAction>> = {

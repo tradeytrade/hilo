@@ -67,6 +67,7 @@ function ledger(spends: readonly { token: string; amount: bigint; at: number }[]
       spends
         .filter((each) => each.token === token && each.at >= since)
         .reduce((sum, { amount }) => sum + amount, 0n),
+    spentUsd: () => 0n,
     startedAt: NOW - 100 * HOUR,
     now: NOW,
     isOwn: (address) => address === OWN,
@@ -155,6 +156,16 @@ describe("whether a rule covers a transaction (ADR-0028 §C1)", () => {
     expect(reason(narrow, tx, ledger([spent(301n, 25)]))).toMatch(/400 ETH in total/);
     // Before it was last renewed: only the 24 hours would count it.
     expect(reason(narrow, tx, ledger([spent(400n, 101)]))).toBeUndefined();
+  });
+
+  it("holds the preset to its cap in dollars, and needs a value for that", () => {
+    const capped: Rule = { ...everything, capMicroUsd: 100n };
+    const used: RuleLedger = { ...ledger(), spentUsd: () => 60n };
+    expect(reason(capped, { ...pay, value: 40n }, used)).toBeUndefined();
+    expect(reason(capped, { ...pay, value: 41n }, used)).toMatch(/in 24 hours/);
+    expect(reason(capped, pay, used)).toMatch(/no dollar price/);
+    expect(reason(capped, { ...pay, value: { missing: "ETH" } }, used)).toMatch(/\(ETH\)/);
+    expect(reason(everything, { ...pay, value: { missing: "ETH" } }, used)).toBeUndefined();
   });
 
   it("says when only an amount is in the way", () => {

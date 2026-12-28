@@ -56,6 +56,11 @@ export interface Rule {
   readonly scripts: "any" | readonly RuleScript[];
   /** Its own caps apply instead of the spending limits. */
   readonly overrideLimits: boolean;
+  /**
+   * The preset on mainnet: the most that everything it signs in any 24 hours may be worth, in
+   * millionths of a dollar, over all wallets and networks (§C2).
+   */
+  readonly capMicroUsd?: bigint;
 }
 
 const Amount = z.string().trim().max(80).optional();
