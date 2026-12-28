@@ -219,6 +219,8 @@ shell/        top bar, palette, inspector, console, cheatsheet
   newlines). Write code containing backslashes with the file tools.
 - Vitest does not read `.env`. The integration project's setup (`vitest.integration-setup.ts`) takes
   only `SOLANA_MAINNET_RPC_URL` from it, so the mainnet-fork tests run locally instead of skipping.
+- Before any integration test, `scripts/rpc-check.ts` asks each set `<NETWORK>_RPC_URL` which network it
+  serves, and stops the run if it is another one. An unset one is not an error: check CI's skipped count.
 - Fork tests read from `<NETWORK>_RPC_URL`, or the network's public RPC when it is unset or empty. On a
   fork, anvil's dev account has the network's real nonce, so test-token addresses change between runs.
 - BNB Chain needs a gas margin of 40 % (`gasMarginPct`): pools change more between estimate and block.
