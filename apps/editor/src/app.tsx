@@ -17,18 +17,16 @@ import {
   useRunner,
   type Connection,
 } from "./runner/runner-store";
-import { useMainnetReason } from "./runner/mainnet-reason";
 import { OLD_LINK, takeCodeFromUrl } from "./runner/session";
 import { Cheatsheet } from "./shell/cheatsheet";
 import { ConfirmDialog } from "./shell/confirm-dialog";
 import { ConsolePanel } from "./shell/console-panel";
 import { Inspector } from "./shell/inspector";
-import { MainnetBand } from "./shell/mainnet-band";
-import { MAINNET_OFF_HINT, MODE_INFO } from "./shell/modes";
+import { MODE_INFO } from "./shell/modes";
 import { Palette } from "./shell/palette";
 import { SettingsDialog } from "./shell/settings/settings-dialog";
 import { TopBar } from "./shell/top-bar";
-import { showNotice, useUi } from "./ui-store";
+import { rememberMode, showNotice, useUi } from "./ui-store";
 import { watchRunnerHistory } from "./run/runner-history";
 import { watchScheduledRuns } from "./run/scheduled-runs";
 
@@ -41,7 +39,7 @@ function describeConnection(connection: Connection): void {
   if (connection.state === "connected") {
     log({
       tone: "ok",
-      text: `Runner online (v${connection.version}, mainnet ${connection.mainnetEnabled ? "on" : "off"}).`,
+      text: `Runner online (v${connection.version}).`,
     });
   } else if (connection.state === "offline") {
     log({ tone: "warn", text: connection.reason });
@@ -93,6 +91,7 @@ function useDocument(): void {
     });
     const offMode = useUi.subscribe((state, before) => {
       if (state.mode !== before.mode) {
+        rememberMode(state.mode);
         log({ tone: "info", text: `Mode set to ${MODE_INFO[state.mode].label}.` });
       }
     });
@@ -116,44 +115,29 @@ function run(): void {
   });
 }
 
-/** Turning mainnet off, in any tab, takes the editor out of Mainnet mode. */
-function useMainnetAllowed(): void {
-  useEffect(
-    () =>
-      useRunner.subscribe(({ connection }) => {
-        if (
-          connection.state === "connected" &&
-          !connection.mainnetEnabled &&
-          useUi.getState().mode === "mainnet"
-        ) {
-          useUi.setState({ mode: "simulation" });
-          log({ tone: "warn", text: MAINNET_OFF_HINT });
-        }
-      }),
-    [],
-  );
+/** The browser tab names mainnet while it can be used, for when Hilo is behind other windows. */
+function useMainnetTitle(): void {
+  const mode = useUi((state) => state.mode === "mainnet");
+  const open = useRunner((state) => state.mainnetKeystore?.state === "unlocked");
+  useEffect(() => {
+    document.title = mode || open ? "● MAINNET · Hilo" : "Hilo";
+  }, [mode, open]);
 }
 
 function Editor({ connect }: Required<AppProps>): ReactElement {
   const consoleHeight = useUi((state) => state.consoleHeight);
-  const mainnetEnabled = useRunner(
-    (state) => state.connection.state === "connected" && state.connection.mainnetEnabled,
-  );
   useRunnerConnection(connect);
   useDocument();
   useHotkeys();
-  useMainnetAllowed();
-  const mainnetReason = useMainnetReason();
+  useMainnetTitle();
   return (
     <div
       className="grid h-full grid-cols-[220px_minmax(0,1fr)_280px] bg-panel max-[1000px]:grid-cols-[180px_minmax(0,1fr)_260px]"
       style={{
-        gridTemplateRows: `${mainnetReason === undefined ? "" : "26px "}48px minmax(0, 1fr) ${String(consoleHeight)}px`,
+        gridTemplateRows: `48px minmax(0, 1fr) ${String(consoleHeight)}px`,
       }}
     >
-      {mainnetReason !== undefined && <MainnetBand reason={mainnetReason} />}
       <TopBar
-        mainnetEnabled={mainnetEnabled}
         onRun={() => {
           run();
         }}

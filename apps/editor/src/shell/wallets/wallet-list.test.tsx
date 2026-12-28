@@ -1,4 +1,4 @@
-import { render, screen, within } from "@testing-library/react";
+import { act, render, screen, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it } from "vitest";
 import { useRunner } from "../../runner/runner-store";
 import type { RunnerChain, RunnerWallet } from "../../runner/types";
@@ -114,28 +114,19 @@ describe("wallet list", () => {
     expect(screen.queryByRole("button", { name: /Add 10/ })).toBeNull();
   });
 
-  it("says when a Solana network is on the public RPC, and which setting to add", () => {
+  it("speaks of the RPC only while it limits requests, with the setting that helps", () => {
     const publicDevnet: RunnerChain = {
       ...CHAINS[1]!,
       endpoint: { kind: "public", envVar: "SOLANA_DEVNET_RPC_URL", jupiterKey: false },
     };
     useRunner.setState({ chains: [publicDevnet], balanceChain: "solana-devnet" });
-    const { rerender } = render(<WalletList onWords={() => undefined} />);
-    expect(screen.getByRole("note", { name: "RPC endpoint" })).toHaveTextContent(
-      /public RPC, which is slow and limits requests.*set SOLANA_DEVNET_RPC_URL in \.env/,
-    );
-    // A provider of your own needs no note, unless it is limiting requests right now.
-    useRunner.setState({
-      chains: [
-        { ...publicDevnet, endpoint: { ...publicDevnet.endpoint, kind: "provider" } as never },
-      ],
-    });
-    rerender(<WalletList onWords={() => undefined} />);
+    render(<WalletList onWords={() => undefined} />);
     expect(screen.queryByRole("note", { name: "RPC endpoint" })).toBeNull();
-    useRunner.setState({ rpcLimitedAt: Date.now() });
-    rerender(<WalletList onWords={() => undefined} />);
+    act(() => {
+      useRunner.setState({ rpcLimitedAt: Date.now() });
+    });
     expect(screen.getByRole("note", { name: "RPC endpoint" })).toHaveTextContent(
-      "The RPC is limiting requests: Hilo spaces them out and retries.",
+      /^The RPC is limiting requests.*set SOLANA_DEVNET_RPC_URL in \.env/,
     );
     useRunner.setState({ rpcLimitedAt: undefined });
   });

@@ -216,9 +216,8 @@ function ScheduleThisScript({ scheduled }: { scheduled: readonly ScheduleView[] 
         }}
       >
         {mode === "mainnet" && (
-          <p role="note" className="text-xs text-warn">
-            Schedules do not run on mainnet yet. This one will run on the network chosen below, with
-            a development wallet.
+          <p role="note" className="text-xs text-muted">
+            Schedules do not run on mainnet yet: choose a fork or testnet below.
           </p>
         )}
         <p className="text-xs text-muted">

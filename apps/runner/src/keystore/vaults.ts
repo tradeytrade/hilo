@@ -1,38 +1,22 @@
-import { MAINNET_OFF } from "@hilo/chain";
-import { VAULT_KINDS, vaultOfChain, type VaultKind } from "@hilo/graph";
+import { vaultOfChain, type VaultKind } from "@hilo/graph";
 import { KeystoreError, type Keystore } from "./keystore";
 
 /**
- * The vaults of this runner (ADR-0028): the development one, always, and the mainnet one only while
- * mainnet is on. Each is a `Keystore` with its own file, words and password. Code that
+ * The vaults of this runner (ADR-0028), for development and for mainnet. Each is a `Keystore` with its own file, words and password. Code that
  * signs asks for the vault of a network, never for "the" vault.
  */
 export class Vaults {
   constructor(
     readonly development: Keystore,
-    private readonly real: Keystore,
-    private readonly mainnetIsOn: () => boolean,
+    readonly mainnet: Keystore,
   ) {
-    if (development.kind !== "development" || real.kind !== "mainnet") {
+    if (development.kind !== "development" || mainnet.kind !== "mainnet") {
       throw new Error("Each vault needs a keystore of its own kind.");
     }
   }
 
-  /** Undefined while mainnet is off: its file is not even read then. */
-  get mainnet(): Keystore | undefined {
-    return this.mainnetIsOn() ? this.real : undefined;
-  }
-
-  find(kind: VaultKind): Keystore | undefined {
-    return kind === "mainnet" ? this.mainnet : this.development;
-  }
-
   of(kind: VaultKind): Keystore {
-    const keystore = this.find(kind);
-    if (keystore === undefined) {
-      throw new KeystoreError("missing", MAINNET_OFF);
-    }
-    return keystore;
+    return kind === "mainnet" ? this.mainnet : this.development;
   }
 
   /** The vault whose wallets sign for a chain, by key or EVM chain ID. */
@@ -44,29 +28,18 @@ export class Vaults {
     return this.of(kind);
   }
 
-  /** The kinds in use: both, or development alone while mainnet is off. */
-  kinds(): VaultKind[] {
-    return VAULT_KINDS.filter((kind) => this.find(kind) !== undefined);
-  }
-
-  all(): Keystore[] {
-    return this.kinds().map((kind) => this.of(kind));
-  }
-
   /**
    * The vault whose password guards what belongs to the whole runner (resetting the kill switch,
    * ending other sessions): the mainnet one when it exists, since that is where real money is.
    */
   get guard(): Keystore {
-    const { mainnet } = this;
-    return mainnet !== undefined && mainnet.status().state !== "none" ? mainnet : this.development;
+    return this.mainnet.status().state !== "none" ? this.mainnet : this.development;
   }
 
   /** A lock by hand means "nothing signs now", in both vaults. */
   lock(): void {
-    for (const keystore of this.all()) {
-      keystore.lock();
-    }
+    this.development.lock();
+    this.mainnet.lock();
   }
 
   /**
@@ -76,7 +49,7 @@ export class Vaults {
   touch(changes: boolean): void {
     this.development.touch();
     if (changes) {
-      this.mainnet?.touch();
+      this.mainnet.touch();
     }
   }
 }

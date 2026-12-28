@@ -63,13 +63,10 @@ describe("where a mainnet transaction goes", () => {
     const [provider, protect] = [await node(), await node()];
     let now = 1_000_000;
     const chain = new ViemTxChain(
-      new ChainClients(
-        { ETHEREUM_RPC_URL: provider.url, ETHEREUM_PROTECT_RPC_URL: protect.url },
-        () => true,
-      ),
+      new ChainClients({ ETHEREUM_RPC_URL: provider.url, ETHEREUM_PROTECT_RPC_URL: protect.url }),
       () => now,
     );
-    expect(chain.sentThrough("ethereum")).toMatch(/ETHEREUM_PROTECT_RPC_URL, not the public/);
+    expect(chain.sentThrough("ethereum")).toBe("Protected RPC (ETHEREUM_PROTECT_RPC_URL)");
     await chain.broadcast("ethereum", RAW);
     expect(protect.methods).toEqual(["eth_chainId", "eth_sendRawTransaction"]);
     expect(provider.methods).not.toContain("eth_sendRawTransaction");
@@ -82,33 +79,24 @@ describe("where a mainnet transaction goes", () => {
   it("never falls back to the public mempool when the protected RPC is wrong", async () => {
     const [provider, protect] = [await node(), await node(8453)];
     const chain = new ViemTxChain(
-      new ChainClients(
-        { ETHEREUM_RPC_URL: provider.url, ETHEREUM_PROTECT_RPC_URL: protect.url },
-        () => true,
-      ),
+      new ChainClients({ ETHEREUM_RPC_URL: provider.url, ETHEREUM_PROTECT_RPC_URL: protect.url }),
     );
     await expect(chain.broadcast("ethereum", RAW)).rejects.toThrow(/serves chain 8453/);
     expect(provider.methods).toEqual([]);
   });
 
-  it("says where it goes otherwise: the public mempool, or a sequencer", () => {
-    const chain = new ViemTxChain(new ChainClients({}, () => true));
-    for (const [key, name] of [
-      ["ethereum", "ETHEREUM"],
-      ["polygon", "POLYGON"],
-      ["bnb", "BNB"],
-    ] as const) {
-      expect(chain.sentThrough(key)).toContain(`Set ${name}_PROTECT_RPC_URL in .env`);
+  it("names the public mempool only where there is one", () => {
+    const chain = new ViemTxChain(new ChainClients({}));
+    for (const key of ["ethereum", "polygon", "bnb"]) {
+      expect(chain.sentThrough(key)).toBe("Public mempool");
     }
-    for (const key of ["base", "arbitrum", "optimism"]) {
-      expect(chain.sentThrough(key)).toMatch(/sequencer. There is no public mempool/);
+    for (const key of ["base", "arbitrum", "optimism", "base-sepolia"]) {
+      expect(chain.sentThrough(key)).toBeUndefined();
     }
-    expect(chain.sentThrough("base-sepolia")).toBeUndefined();
-    const solana = (env: Record<string, string>) =>
-      new SolanaClients(env, () => true).sentThrough("solana");
-    expect(solana({})).toMatch(/^Your RPC provider/);
-    expect(solana({ SOLANA_PROTECT_RPC_URL: "https://sender.example" })).toMatch(
-      /SOLANA_PROTECT_RPC_URL/,
+    const solana = (env: Record<string, string>) => new SolanaClients(env).sentThrough("solana");
+    expect(solana({})).toBeUndefined();
+    expect(solana({ SOLANA_PROTECT_RPC_URL: "https://sender.example" })).toBe(
+      "Protected sender (SOLANA_PROTECT_RPC_URL)",
     );
   });
 });
@@ -194,20 +182,17 @@ describe("sending on mainnet (ADR-0028 §B4)", () => {
     expect(chain.sent).toHaveLength(2);
   });
 
-  it("sends nothing once mainnet is turned off, even approved before", async () => {
-    const intent = transfer();
+  it("sends nothing once the vault is locked, even approved before", async () => {
     whileOpen = () => {
-      runner.ctx.mainnet.set(false);
+      runner.ctx.vaults.lock();
     };
-    await expect(send(intent)).rejects.toThrow(/Mainnet is off/);
-    await expect(send(intent)).rejects.toThrow(/^Mainnet is off/);
+    await expect(send(transfer())).rejects.toThrow(/locked/);
     expect(asked).toHaveLength(1);
     expect(chain.sent).toHaveLength(0);
   });
 
-  it("keeps its history readable while mainnet is off", async () => {
+  it("lists its history with explorer links, also without an RPC", async () => {
     await send(transfer());
-    runner.ctx.mainnet.set(false);
     const listed = await runner.call("GET", "/api/v1/transactions");
     expect(listed.statusCode).toBe(200);
     expect(listed.body).toContain("https://basescan.org/tx/0x");
@@ -279,7 +264,7 @@ describe("sending on mainnet (ADR-0028 §B4)", () => {
 
   it("refuses a network without a provider RPC, before asking anything", async () => {
     await expect(send(transfer(1n, { chainKey: "arbitrum" }))).rejects.toThrow(
-      /needs ARBITRUM_RPC_URL in .env/,
+      /^Add ARBITRUM_RPC_URL to .env/,
     );
     expect(chain.calls).toEqual([]);
   });
@@ -321,7 +306,7 @@ describe("sending on mainnet (ADR-0028 §B4)", () => {
         .send({ ...intent, ...change }, utility)
         .then(() => "sent")
         .catch((error: unknown) => (error as Error).message);
-    expect(await refusal()).toMatch(/needs SOLANA_MAINNET_RPC_URL/);
+    expect(await refusal()).toMatch(/^Add SOLANA_MAINNET_RPC_URL to .env/);
     expect(await refusal({ chainKey: "solana-fork", to: row.address })).toMatch(
       /is a mainnet wallet/,
     );

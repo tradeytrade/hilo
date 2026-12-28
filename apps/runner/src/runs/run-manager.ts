@@ -5,7 +5,6 @@ import {
   type RunEvent,
   type RunResult,
 } from "@hilo/engine";
-import { MAINNET_OFF } from "@hilo/chain";
 import { findChain, vaultOfNetwork, type Graph, type VaultKind } from "@hilo/graph";
 import { nodeRegistry } from "@hilo/nodes";
 import { eq } from "drizzle-orm";
@@ -20,12 +19,6 @@ import type { RunnerHost } from "./runner-host";
 export const RUNNER_MODES = ["fork", "testnet", "mainnet"] as const;
 
 export type RunnerMode = (typeof RUNNER_MODES)[number];
-
-/** Whether mainnet runs may start, and what a mainnet still needs in `.env`. */
-export interface MainnetAccess {
-  readonly enabled: () => boolean;
-  readonly problem: (chainKey: string) => string | undefined;
-}
 
 /** For scheduled runs. */
 export interface ScheduledRunOptions {
@@ -51,10 +44,8 @@ export class RunManager {
     /** Shared with the pre-flight pipeline, which checks it before signing. */
     readonly killSwitch: KillSwitch = new KillSwitch(),
     private readonly grants?: GrantBinding,
-    private readonly mainnet: MainnetAccess = {
-      enabled: () => false,
-      problem: () => undefined,
-    },
+    /** What a mainnet still needs in `.env` before anything can run on it. */
+    private readonly mainnetProblem: (chainKey: string) => string | undefined = () => undefined,
   ) {}
 
   /** Whether a run is still going. */
@@ -90,16 +81,13 @@ export class RunManager {
       );
     }
     const chain = findChain(graph.settings.chainDefault);
-    if (mode === "mainnet" && !this.mainnet.enabled()) {
-      throw new RequestError(400, MAINNET_OFF);
-    }
     if (chain?.network !== mode) {
       throw new RequestError(
         400,
         `A ${mode} run needs a ${mode} network as the script's default, not ${chain?.name ?? graph.settings.chainDefault}.`,
       );
     }
-    const problem = mode === "mainnet" ? this.mainnet.problem(chain.key) : undefined;
+    const problem = mode === "mainnet" ? this.mainnetProblem(chain.key) : undefined;
     if (problem !== undefined) {
       throw new RequestError(400, problem);
     }
@@ -125,7 +113,6 @@ export class RunManager {
       registry: nodeRegistry,
       triggerId,
       mode: mode satisfies ExecutionMode,
-      mainnetEnabled: this.mainnet.enabled(),
       host: this.host(mode),
       journal: new SqliteJournal(this.db, {
         id: graph.id,

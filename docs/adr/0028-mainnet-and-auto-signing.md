@@ -1,16 +1,26 @@
 # 0028. Mainnet, a separate mainnet vault, and auto-signing policies
 
-- Status: **Accepted** (approved by the owner on 2026-12-22, amended on 2026-12-27). Sending on mainnet is available and experimental
+- Status: **Accepted** (approved by the owner on 2026-12-22, amended on 2026-12-27 and 2026-12-28)
 - Date: 2026-12-22
 - Amends: 0007, 0017, 0019 (grants become one kind of policy and may last 30 days), 0022 §7, 0023 §10, 0025
 - Covers: Track 2, Parts B and C (`docs/PLAN.md`)
+
+## Amendment (the owner, 2026-12-28)
+
+After a first real transfer on Base mainnet, mainnet becomes a normal mode. This section wins over everything below, the 2026-12-27 amendment included:
+
+1. **There is no mainnet switch and no first-time notice.** Mainnet is always available, and each network is as soon as its `<NETWORK>_RPC_URL` is in `.env`. Without it, Hilo says which setting to add and nothing else. A public RPC still can't send (B2).
+2. **No warnings that only restate the obvious:** the red band of B3, "real money", "experimental" and "check every line" are gone. What is information stays: the network's name, mainnet's red, the browser tab's title, one dialog with amount, recipient and fee, and real errors (a failed simulation, a token that can't be sold).
+3. **A first-time user starts in Simulation.** After that, Hilo opens in the mode used last in that browser.
+4. **Locking doesn't depend on a switch:** a Lock button in the top bar while the mainnet vault is open, and the 5-minute auto-lock.
+5. **Part C follows the same approach:** caps are suggested and can be removed, and no text is there only to warn.
 
 ## Amendment (the owner, 2026-12-27)
 
 Hilo is an open-source tool and people are responsible for what they do with it, so friction is kept low.
 Where the text below says otherwise, this section wins:
 
-1. **Mainnet is turned on in Settings,** not with `HILO_ENABLE_MAINNET`, which is ignored now. A short notice shows the first time only. Turning it off locks the mainnet vault, and is refused while a mainnet run is going.
+1. _(Dropped on 2026-12-28.)_ **Mainnet is turned on in Settings,** not with `HILO_ENABLE_MAINNET`, which is ignored now. A short notice shows the first time only. Turning it off locks the mainnet vault, and is refused while a mainnet run is going.
 2. **One dialog per send, the same as on a testnet.** The typed network name, the typed "allow" for slippage and the typed phrase that created the vault are gone. The dialog still shows the slippage, and names the network in red.
 3. **The mainnet vault is created with a limits preset,** which its password can change later:
    - _Careful_: the table in B4.
@@ -52,7 +62,7 @@ Three invariants hold throughout:
 
 - **A second file, `keystore.main.json`.** It uses the same format as the development vault (ADR-0017): AES-256-GCM, scrypt, and `kind: "mainnet"` authenticated as additional data. A file renamed from one kind to the other fails to decrypt.
 - **Its own 24 words, its own backup check, and its own password.** At creation the runner refuses a password that also opens the development vault, so one leaked password can't open both.
-- **When it can be created:** only while mainnet is on in Settings, from Wallets, with a limits preset. While mainnet is off the file is never read, and its routes answer 404.
+- **When it can be created:** at any time, from Wallets, with a limits preset.
 - **Auto-lock:** 5 minutes, versus 15 for the development vault. A manual lock and a restart lock both vaults.
 - **The kill switch** works as today, for both vaults: it stops every run, refuses every signature and pauses all auto-signing until a vault password resets it. It doesn't lock the vaults, because nothing can sign while it is on.
 - **Wallets carry their vault.** The `wallets` table gets a `vault` column (`development` | `mainnet`), with indexes counted per vault and family.
@@ -84,7 +94,7 @@ Three invariants hold throughout:
 
 Mainnet must never be confused with a test network:
 
-- **A persistent band across the top of the window:** "MAINNET · real money", in a new `--mainnet` red with its own contrast test in `tokens.test.ts`. It shows whenever the mode is Mainnet or the mainnet vault is unlocked.
+- _(Dropped on 2026-12-28.)_ **A persistent band across the top of the window:** "MAINNET · real money", in a new `--mainnet` red with its own contrast test in `tokens.test.ts`. It shows whenever the mode is Mainnet or the mainnet vault is unlocked.
 - **The browser tab title** gets a "● MAINNET" prefix.
 - **Every place that names a network names mainnet in red:**
   - the mode button and the network picker;

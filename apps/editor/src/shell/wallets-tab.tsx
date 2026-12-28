@@ -109,10 +109,7 @@ function SimulatedWallets(): ReactElement {
   return (
     <section aria-label="Simulated wallets">
       <p className="font-semibold text-ink">Simulation</p>
-      <p className="mb-2 text-xs text-muted">
-        Play money, as the last simulation left it. Wallets a simulation creates are not real: never
-        send anything to them.
-      </p>
+      <p className="mb-2 text-xs text-muted">Play money, as the last simulation left it.</p>
       <ul className="space-y-1.5">
         {wallets.map(({ id, label, address, balances: [native, ...tokens] }) => (
           <li key={id} className="rounded-md border-l-3 border-pin-wallet bg-panel-2 px-2.5 py-1.5">
@@ -205,9 +202,8 @@ function CreateVault({ kind, onWords }: VaultProps): ReactElement {
           <>
             <p className="font-semibold text-ink">Create your mainnet vault</p>
             <p className="text-xs text-muted">
-              For real money: a new seed phrase of its own, apart from your development wallets. It
-              stays encrypted on this machine, and only its 24 words can restore it. Choose a
-              password you use nowhere else, not even for the development vault.
+              A new seed phrase, apart from your development wallets, with a password of its own. It
+              stays encrypted on this machine.
             </p>
             <LimitPresetChoice value={limits} onChange={setLimits} />
           </>
@@ -255,7 +251,7 @@ function FinishBackup({ kind, onWords }: VaultProps): ReactElement {
 
 const VAULT_TABS: readonly (readonly [VaultKind, string, string])[] = [
   ["development", "Development", "Wallets for forks and testnets"],
-  ["mainnet", "Mainnet", "Wallets with real money, from their own backup words"],
+  ["mainnet", "Mainnet", "Wallets for mainnet"],
 ];
 
 /**
@@ -309,14 +305,8 @@ function RunnerWallets({ onWords }: { onWords: ShowWords }): ReactElement {
   if (connection.state === "needs-link") {
     return <PasteLink reason={connection.reason} />;
   }
-  if (connection.state !== "connected" || keystore === undefined) {
+  if (connection.state !== "connected" || keystore === undefined || mainnetKeystore === undefined) {
     return <></>;
-  }
-  // While mainnet is off there is one vault, and nothing to switch.
-  if (mainnetKeystore === undefined) {
-    return (
-      <VaultSection key="development" kind="development" keystore={keystore} onWords={onWords} />
-    );
   }
   const kind = shown ?? "development";
   return (
@@ -368,10 +358,7 @@ function VaultSection({
 export function WalletsTab(): ReactElement {
   const simulation = useUi((state) => state.mode === "simulation");
   const connected = useRunner((state) => state.connection.state === "connected");
-  const mainnet = useRunner(
-    (state) =>
-      state.mainnetKeystore !== undefined && vaultOfChain(state.balanceChain) === "mainnet",
-  );
+  const mainnet = useRunner((state) => vaultOfChain(state.balanceChain) === "mainnet");
   // Held here, above the vault states: creating a vault changes its state while the words show.
   // Local state only, dropped as soon as the backup is checked.
   const [shown, setShown] = useState<{ words: string[]; vault: VaultActions }>();

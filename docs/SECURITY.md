@@ -1,7 +1,7 @@
 # Hilo — Security
 
-> Status: controls marked ✅ are implemented and tested. Mainnet is off until you turn it on
-> in Settings. It is **available, experimental, used at your own risk and without warranty** (§3.10).
+> Status: controls marked ✅ are implemented and tested. Mainnet is always available, for each network whose
+> RPC is in `.env` (§3.10).
 > Everything here is exercised on local forks, testnets and fake chains only.
 
 Hilo is a personal tool that signs transactions with keys derived from your seed, and (with a grant
@@ -45,7 +45,7 @@ ignores a `sessions.json` that others could change (all sessions end).
 | A swapped vault file (e.g. from another machine)                                        | ✅ Every time the vault is opened, the saved wallet addresses must match its derivation, or it stays locked. Only unlock opens a locked vault (reveal needs it unlocked). A new vault cannot be created while wallets of a missing one are saved                                                                                                                                                                                                                                                                                               |
 | A corrupted vault file                                                                  | ✅ Detected by a checksum and the AES-GCM tag, reported as damage, not as a wrong password                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 | Secrets committed to git                                                                | ✅ `.gitignore` covers `.env*`, `*.db*`, `keystore*.json`, `runner.token`, `sessions.json`. ✅ The vault is outside the repo                                                                                                                                                                                                                                                                                                                                                                                                                   |
-| Accidental mainnet use                                                                  | ✅ Mainnet is off until you turn it on in Settings. ✅ Real money has a vault, words and a password of its own; no wallet works on both sides (§3.4). ✅ The pipeline refuses a network it may not write to at its first stage (§3.5). ✅ The editor marks mainnet in red on every screen, line and dialog                                                                                                                                                                                                                                     |
+| Accidental mainnet use                                                                  | ✅ A first-time user starts in Simulation, and a network needs its own RPC in `.env`. ✅ Mainnet has a vault, words and a password of its own; no wallet works on both sides (§3.4). ✅ The pipeline refuses a network it may not write to at its first stage (§3.5). ✅ The editor marks mainnet in red: mode, network, run button, console lines and dialogs                                                                                                                                                                                 |
 | A misconfigured RPC (e.g. a mainnet URL as the fork)                                    | ✅ Each RPC must answer with the expected chain ID before it is used                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | A wrong contract address (e.g. a fake router)                                           | ✅ Uniswap addresses only from Uniswap's official pages, in typed config with their source; bytecode verified before first use, and swaps refused where any is missing (ADR-0020)                                                                                                                                                                                                                                                                                                                                                              |
 | Signed fork transactions replayed on a real network                                     | ✅ The fork runs as chain 31337 and production chain IDs are refused (ADR-0010)                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
@@ -157,11 +157,10 @@ testnets, and `mainnet`. A vault's kind is part of what its encryption authentic
 cannot stand in for the other. Every wallet belongs to one vault and signs only for that vault's
 networks; the keystore checks this itself, before it touches a key.
 
-The mainnet vault exists only if you make it, after turning mainnet on in Settings. While mainnet is
-off its file is not read, its routes answer 404 and nothing can sign with it. It refuses the development vault's password and its
+The mainnet vault exists only if you make it. It refuses the development vault's password and its
 words, and locks itself sooner. Resetting the development vault never touches it.
 
-With mainnet off, one path still reads it, on purpose (ADR-0025): before a wallet is removed,
+Removing a development wallet reads mainnet too, on purpose (ADR-0025): before a wallet is removed,
 `MainnetReader` (`packages/chain/src/mainnet-reader.ts`) reads its coin and token balances there,
 because a development wallet has the same address on mainnet. It has only read methods (a test lists them),
 uses its own clients rather than the chain registry's, proves each RPC's chain ID or genesis hash
@@ -272,9 +271,10 @@ passwords or RPC URLs.
 
 ### 3.10 Sending on mainnet (ADR-0028)
 
-**Available, experimental, at your own risk, without warranty.** You turn it on in Settings, with one
-notice the first time. While it is off, the pipelines refuse a mainnet write at their first stage, the
-mainnet vault cannot be opened and no mainnet RPC is used to send.
+Mainnet is a mode like the others (the owner, 2026-12-28): there is no switch. A network can be used once
+its RPC is in `.env`; without it, the pipelines refuse a write at their first stage and the editor names the
+setting to add. Nothing signs while the mainnet vault is locked: **Lock** is in the top bar while it is
+open, and it locks itself after 5 minutes without activity.
 
 A mainnet transaction asks once, in the same dialog as on a testnet, with its network in red. On top of
 §3.5:
@@ -282,19 +282,20 @@ A mainnet transaction asks once, in the same dialog as on a testnet, with its ne
 - **A provider RPC of yours** for each network. A public one is used for reading only.
 - **The limits you chose** with the vault: _Careful_ (0.01 ETH per transaction, 0.05 ETH in 24 hours, the
   password above 0.002 ETH), _Normal_ (0.1 and 0.5 ETH, the password above 0.1 ETH) or _No limits_ (never
-  the password). Other coins have about the same value. Changing them takes the mainnet password. Each
-  limit counts per wallet and per network, so several wallets can spend several times as much.
+  the password). Other coins have about the same value. Changing them takes the mainnet password. Each limit
+  counts per wallet and per network.
 - **Exact approvals only:** unlimited ones are refused.
 - **A second simulation** right before signing: if the chain changed meanwhile, nothing is signed.
-- **A protected RPC**, if you set one, is the only place a transaction is sent to. The dialog says
-  where it goes, and says so when that is the public mempool.
+- **A protected RPC**, if you set one, is the only place a transaction is sent to. On networks with a public
+  mempool, the dialog says which of the two it uses.
 - **Off for now:** schedules (they arrive with auto-signing), and Create Token, Mint To, Revoke
   Authority, Graduate Token and Bundle.
 
-How it was checked: the whole path runs on a local fork of every mainnet in CI
+How it was checked: the owner confirmed a first real transfer on Base mainnet. The whole path runs on a
+local fork of every mainnet in CI
 (`mainnet-path.int.test.ts`, `mainnet-solana.int.test.ts`), and a short
 [internal review](reviews/m8-mainnet-review.md) covered it. The report also lists **what forks cannot
-prove**. Hilo's developers never send a mainnet transaction as a test.
+prove**. No automated test ever sends on mainnet.
 
 ## 4. The local API
 
@@ -319,7 +320,7 @@ prove**. Hilo's developers never send a mainnet transaction as a test.
   runner's port learns nothing.
 - **Checks on every request, in order:** `Host` (loopback name and the runner's port), `Origin`
   (if present: the editor's configured origins or the runner's own), then the session, or for the
-  WebSocket a ticket. Only `GET /api/v1/health` (version, whether mainnet is enabled),
+  WebSocket a ticket. Only `GET /api/v1/health` (version),
   `POST /api/v1/hello` (the proof above) and `POST /api/v1/session/claim` (needs a live code) are
   public.
 - **Bodies:** JSON only (`415` otherwise, `text/plain` included), at most 1 MiB.
@@ -338,7 +339,8 @@ prove**. Hilo's developers never send a mainnet transaction as a test.
 They look for: the 24-word phrase, every run of 3 consecutive words (spaced and as JSON), each word
 next to its position as a backup answer (`"9":"word"`), the entropy and seed (hex, base64, raw
 bytes), the account `xprv`, the private keys of the first wallets (hex, base64, raw bytes), the
-password (all of this for both vaults), every startup and invited code (outside the response that issued it; the process test
+password (all of this for both vaults), every startup and invited code (outside the response that issued it;
+the process test
 allows them only in the printed link lines), every session token and its secret (outside the claim
 response; never in `sessions.json`), every WebSocket ticket (outside the response that issued it)
 and the RPC API key. The only responses allowed to contain words are

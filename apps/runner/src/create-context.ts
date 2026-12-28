@@ -17,7 +17,6 @@ import {
   type KnownWallet,
 } from "./keystore/keystore";
 import { Vaults } from "./keystore/vaults";
-import { MainnetSwitch } from "./mainnet/mainnet-switch";
 import { MIGRATIONS_DIR } from "./paths";
 import { OnchainActions } from "./runs/onchain";
 import { SolanaActions } from "./runs/solana-onchain";
@@ -75,7 +74,6 @@ export function createContext(
   const dir = ensureDataDir(config.dataDir);
   const db = openDatabase(dir, MIGRATIONS_DIR);
   const hub = new EventHub();
-  const mainnet = new MainnetSwitch(db);
   // Set once the wallet service exists; each keystore checks every vault it opens against it.
   let savedWallets: (kind: VaultKind) => readonly KnownWallet[] = () => [];
   const keystore: Keystore = new Keystore({
@@ -84,7 +82,7 @@ export function createContext(
     autoLockMs: config.autoLockMinutes * 60_000,
     knownWallets: () => savedWallets("development"),
     otherWallets: () => savedWallets("mainnet"),
-    opensOther: (password) => vaults.mainnet?.opensWith(password) ?? Promise.resolve(false),
+    opensOther: (password) => mainnetKeystore.opensWith(password),
     onLock: (reason) => {
       if (reason === "manual") {
         // The keystore already wiped the keys; this ends the records and pauses the schedules.
@@ -94,7 +92,6 @@ export function createContext(
     },
     ...keystoreOptions,
   });
-  // `vaults` hands it out only while mainnet is on.
   const mainnetKeystore: Keystore = new Keystore({
     dir,
     backupFlag: backupFlag(db, "mainnet"),
@@ -108,15 +105,15 @@ export function createContext(
     ...keystoreOptions,
     kind: "mainnet",
   });
-  const vaults: Vaults = new Vaults(keystore, mainnetKeystore, mainnet.isOn);
+  const vaults: Vaults = new Vaults(keystore, mainnetKeystore);
   const grants = new Grants(keystore);
   const scripts = new ScriptStore(db);
   const wallets = new WalletService(db, vaults, () => {
     hub.broadcast({ type: "wallets" });
   });
   savedWallets = (kind) => wallets.everyWallet(kind);
-  const chains = new ChainClients(env, mainnet.isOn);
-  const solana = new SolanaClients(env, mainnet.isOn);
+  const chains = new ChainClients(env);
+  const solana = new SolanaClients(env);
   const store = new TxStore(db);
   const limits = new SpendingLimits(db, store);
   const broker = new ConfirmationBroker(vaults, (message) => {
@@ -144,7 +141,6 @@ export function createContext(
     ),
     chain,
     killSwitch,
-    mainnetIsOn: mainnet.isOn,
     writeProblem: (key) => chains.writeProblem(key),
     grants,
     wallets: (id) => {
@@ -166,7 +162,6 @@ export function createContext(
     broker,
     chain: txOptions.solanaChain ?? new KitSolanaTxChain(solana),
     killSwitch,
-    mainnetIsOn: mainnet.isOn,
     writeProblem: (key) => solana.writeProblem(key),
     grants,
     ...(txOptions.pollMs === undefined ? {} : { pollMs: txOptions.pollMs }),
@@ -251,10 +246,7 @@ export function createContext(
     },
     killSwitch,
     grants,
-    {
-      enabled: mainnet.isOn,
-      problem: (key) => (findChain(key)?.family === "solana" ? solana : chains).writeProblem(key),
-    },
+    (key) => (findChain(key)?.family === "solana" ? solana : chains).writeProblem(key),
   );
   const scheduler = new Scheduler({
     db,
@@ -309,7 +301,6 @@ export function createContext(
     db,
     keystore,
     vaults,
-    mainnet,
     wallets,
     scripts,
     chains,

@@ -47,35 +47,13 @@ async function failingRpc(
 describe("mainnet networks", () => {
   const provider = { BASE_RPC_URL: "https://base.provider.example/v2/key" };
 
-  it("cannot be reached, not even to read, unless mainnet is on", async () => {
-    // The variable older versions used is ignored: only the switch in Settings counts.
-    for (const env of [provider, { ...provider, HILO_ENABLE_MAINNET: "true" }]) {
-      await expect(new ChainClients(env).client("base")).rejects.toThrow(/^Mainnet is off/);
-      expect(() => new SolanaClients(env).config("solana")).toThrow(/^Mainnet is off/);
-    }
-  });
-
-  it("close at once when mainnet is turned off, even a connection already open", async () => {
-    const rpc = await failingRpc(8453);
-    let on = true;
-    try {
-      const chains = new ChainClients({ BASE_RPC_URL: rpc.url }, () => on);
-      await expect(chains.client("base")).resolves.toBeDefined();
-      on = false;
-      await expect(chains.client("base")).rejects.toThrow(/^Mainnet is off/);
-      await expect(chains.sender("base")).rejects.toThrow(/^Mainnet is off/);
-    } finally {
-      rpc.server.close();
-    }
-  });
-
   it("need a provider RPC to be written to", () => {
-    const chains = new ChainClients(provider, () => true);
+    const chains = new ChainClients(provider);
     expect(chains.writeProblem("base")).toBeUndefined();
-    expect(chains.writeProblem("arbitrum")).toMatch(/needs ARBITRUM_RPC_URL in .env/);
+    expect(chains.writeProblem("arbitrum")).toMatch(/^Add ARBITRUM_RPC_URL to .env to use/);
     expect(chains.writeProblem("base-sepolia")).toBeUndefined();
     const solana = (url: string): string | undefined =>
-      new SolanaClients({ SOLANA_MAINNET_RPC_URL: url }, () => true).writeProblem("solana");
+      new SolanaClients({ SOLANA_MAINNET_RPC_URL: url }).writeProblem("solana");
     expect(solana("https://api.mainnet-beta.solana.com")).toMatch(/SOLANA_MAINNET_RPC_URL/);
     expect(solana("https://solana-rpc.publicnode.com")).toMatch(/SOLANA_MAINNET_RPC_URL/);
     expect(solana("https://mainnet.provider.example/?api-key=k")).toBeUndefined();

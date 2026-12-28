@@ -66,7 +66,7 @@ const PAIRS: Pair[] = [
     [`mode-${m}`, "chrome", TEXT],
     [`mode-${m}`, "panel-2", TEXT],
   ]),
-  // The mainnet band and dialog bar: their text, and the fill against what is around it.
+  // The mainnet dialog's bar: their text, and the fill against what is around it.
   ["on-fill", "mainnet", TEXT],
   ["mainnet", "chrome", GRAPHIC],
   ...CATEGORIES.map((c): Pair => [`cat-${c}`, "panel-2", GRAPHIC]),

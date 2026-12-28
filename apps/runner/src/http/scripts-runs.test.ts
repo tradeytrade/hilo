@@ -60,19 +60,15 @@ describe("scripts and runs", () => {
     expect(other.json<{ error: string }>().error).toMatch(/does not match/);
   });
 
-  it("runs on mainnet only when it is on and has a provider RPC", async () => {
-    const start = async (env?: Record<string, string>, mode = "mainnet", chain = "base") => {
+  it("runs on a mainnet once its RPC is set", async () => {
+    const start = async (env: Record<string, string>, mode = "mainnet", chain = "base") => {
       await runner.close();
-      runner = await startTestRunner(env ?? {});
-      if (env !== undefined) {
-        await runner.turnOnMainnet();
-      }
+      runner = await startTestRunner(env);
       return runner.call("POST", "/api/v1/runs", { graph: logScript(chain), triggerId: "s", mode });
     };
     const error = (response: Awaited<ReturnType<typeof start>>) =>
       response.json<{ error: string }>().error;
-    expect(error(await start())).toMatch(/^Mainnet is off/);
-    expect(error(await start({}))).toMatch(/needs BASE_RPC_URL in .env/);
+    expect(error(await start({}))).toMatch(/^Add BASE_RPC_URL to .env to use Base on mainnet/);
     const ready = { BASE_RPC_URL: "https://base.provider.example/v2/key" };
     expect(error(await start(ready, "testnet"))).toMatch(/A testnet run needs a testnet network/);
     expect(error(await start(ready, "mainnet", "base-sepolia"))).toMatch(/needs a mainnet network/);
@@ -121,19 +117,13 @@ describe("scripts and runs", () => {
     });
   });
 
-  it("refuses a mode that does not match the script's network, and mainnet", async () => {
+  it("refuses a mode that does not match the script's network", async () => {
     const wrong = await runner.call("POST", "/api/v1/runs", {
       graph: logScript("base-sepolia"),
       triggerId: "s",
       mode: "fork",
     });
     expect(wrong.json<{ error: string }>().error).toMatch(/needs a fork network/);
-    const mainnet = await runner.call("POST", "/api/v1/runs", {
-      graph: logScript("base"),
-      triggerId: "s",
-      mode: "mainnet",
-    });
-    expect(mainnet.statusCode).toBe(400);
   });
 
   it("refuses anything that would send a transaction in this milestone", async () => {

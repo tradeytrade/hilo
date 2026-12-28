@@ -34,63 +34,19 @@ describe("the mainnet vault", () => {
     (await runner.call("POST", "/api/v1/wallets", { label, vault, family })).json<WalletRow>();
   const startOn = async (): Promise<void> => {
     runner = await startTestRunner();
-    await runner.turnOnMainnet();
   };
   const state = async (): Promise<string> =>
     (await runner.call("GET", MAIN)).json<KeystoreStatus>().state;
 
-  it("does not exist while mainnet is off, even if its file does", async () => {
-    runner = await startTestRunner();
-    writeFileSync(join(runner.dir, VAULT_FILES.mainnet), "not even JSON");
-    await runner.setUpVault();
-    for (const [method, path] of [
-      ["GET", ""],
-      ["POST", "/create"],
-      ["POST", "/restore"],
-      ["POST", "/unlock"],
-      ["POST", "/reveal"],
-      ["POST", "/verify"],
-    ] as const) {
-      const answer = await runner.call(method, `${MAIN}${path}`, method === "GET" ? undefined : {});
-      expect(answer.statusCode).toBe(404);
-    }
-    expect((await runner.call("GET", "/api/v1/session")).json()).toMatchObject({
-      mainnetKeystore: null,
-    });
-    const refused = await runner.call("POST", "/api/v1/wallets", { label: "M", vault: "mainnet" });
-    expect(refused.json<{ error: string }>().error).toMatch(/^Mainnet is off\./);
-  });
-
-  it("is turned on and off in Settings, and turning it off locks its vault", async () => {
-    runner = await startTestRunner();
+  it("is always there, and says so to every tab when it changes", async () => {
+    await startOn();
+    const session = async () => (await runner.call("GET", "/api/v1/session")).json<object>();
+    expect(await session()).toMatchObject({ mainnetKeystore: { state: "none" } });
     const told: string[] = [];
     runner.ctx.hub.add({ send: (data) => told.push((JSON.parse(data) as { type: string }).type) });
-    const session = async () => (await runner.call("GET", "/api/v1/session")).json<object>();
-    const turn = (enabled: boolean) => runner.call("PUT", "/api/v1/mainnet", { enabled });
-    expect(await session()).toMatchObject({ mainnetEnabled: false, mainnetNoticeSeen: false });
     await runner.setUpMainnetVault();
-    expect(await session()).toMatchObject({
-      mainnetEnabled: true,
-      mainnetNoticeSeen: true,
-      mainnetKeystore: { state: "unlocked" },
-    });
+    expect(await session()).toMatchObject({ mainnetKeystore: { state: "unlocked" } });
     expect(told).toContain("mainnet");
-    const running = vi.spyOn(runner.ctx.runs, "activeIn").mockReturnValue(1);
-    expect((await turn(false)).statusCode).toBe(409);
-    running.mockRestore();
-    expect((await turn(false)).json()).toEqual({
-      mainnetEnabled: false,
-      mainnetNoticeSeen: true,
-      mainnetKeystore: null,
-      mainnetLimits: "careful",
-    });
-    // On again, also after a restart: it is still locked.
-    await turn(true);
-    const { dir } = runner;
-    expect(await state()).toBe("locked");
-    await runner.close({ keep: true });
-    runner = await startTestRunner({}, {}, dir);
-    expect(await session()).toMatchObject({ mainnetEnabled: true });
   });
 
   it("has words and a password of its own", async () => {
@@ -177,7 +133,7 @@ describe("the mainnet vault", () => {
     expect((await wallet("Second", "mainnet")).index).toBe(mine.index + 1);
   });
 
-  it("numbers its wallets on its own, and hides them while mainnet is off", async () => {
+  it("numbers its wallets on its own, and starts locked after a restart", async () => {
     await startOn();
     await runner.setUpVault();
     await runner.setUpMainnetVault();
@@ -190,8 +146,6 @@ describe("the mainnet vault", () => {
       ["mainnet", 0],
     ]);
     expect(real.address).not.toBe(dev.address);
-    // Off and restarted: nothing of it shows.
-    await runner.call("PUT", "/api/v1/mainnet", { enabled: false });
     const { dir } = runner;
     await runner.close({ keep: true });
 
@@ -199,10 +153,8 @@ describe("the mainnet vault", () => {
     const { wallets } = (await runner.call("GET", "/api/v1/wallets")).json<{
       wallets: WalletRow[];
     }>();
-    expect(wallets.map(({ label }) => label)).toEqual(["Dev"]);
-    expect(() => runner.ctx.wallets.get(real.id)).toThrow(
-      "This is a mainnet wallet. Mainnet is off",
-    );
+    expect(wallets.map(({ label }) => label)).toEqual(["Dev", "Real", "Real SOL"]);
+    expect(await state()).toBe("locked");
   });
 
   it("locks with the development vault by hand, and on its own after 5 minutes", async () => {
@@ -269,7 +221,7 @@ describe("the mainnet vault", () => {
       }
       for (const chainId of [31337, 84532, 11155111]) {
         expect(() =>
-          mainnet?.signTransaction(
+          mainnet.signTransaction(
             0,
             real.address as Address,
             NO_AUTHORIZATION,
@@ -283,7 +235,7 @@ describe("the mainnet vault", () => {
         development.signSolanaTransaction(0, owner, "solana", NO_AUTHORIZATION, bytes),
       ).toThrow("the development vault does not sign for this network");
       expect(() =>
-        mainnet?.signSolanaTransaction(0, owner, "solana-fork", NO_AUTHORIZATION, bytes),
+        mainnet.signSolanaTransaction(0, owner, "solana-fork", NO_AUTHORIZATION, bytes),
       ).toThrow("the mainnet vault does not sign for this network");
     });
 
@@ -291,11 +243,11 @@ describe("the mainnet vault", () => {
       const { real } = await evm();
       const { mainnet } = runner.ctx.vaults;
       const owner = real.address as Address;
-      expect(() => mainnet?.signTransaction(0, owner, NO_AUTHORIZATION, transaction(8453))).toThrow(
+      expect(() => mainnet.signTransaction(0, owner, NO_AUTHORIZATION, transaction(8453))).toThrow(
         /approv|authoriz/i,
       );
       expect(() =>
-        mainnet?.signTransaction(0, owner, NO_AUTHORIZATION, transaction(999_999)),
+        mainnet.signTransaction(0, owner, NO_AUTHORIZATION, transaction(999_999)),
       ).toThrow();
       const reached = vi.fn();
       const network = new Proxy({}, { get: () => reached });

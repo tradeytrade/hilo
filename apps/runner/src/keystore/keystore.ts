@@ -708,8 +708,8 @@ export class Keystore {
   }
 
   /**
-   * Refuses a signature for a network of the other vault, and any mainnet one while mainnet
-   * sending is locked. The pipeline checks both too; this check does not rely on it.
+   * Refuses a signature for a network of the other vault. The pipeline checks it too; this check
+   * does not rely on it.
    */
   #assertMaySignFor(idOrKey: number | string): void {
     if (vaultOfChain(idOrKey) !== this.kind) {

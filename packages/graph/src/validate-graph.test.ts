@@ -355,15 +355,6 @@ describe("validateGraph", () => {
     );
     expect(codes(g)).toEqual(["error:duplicate-id", "error:duplicate-variable"]);
   });
-
-  it("locks mainnet unless it is enabled", () => {
-    const g = graph([["s", "start", { config: { chain: "base" } }]]);
-    expect(check(g, { mode: "mainnet" })).toMatchObject([
-      { code: "mainnet-disabled", nodeId: "s" },
-    ]);
-    expect(codes(g, { mode: "mainnet", mainnetEnabled: true })).toEqual([]);
-    expect(codes(g, { mode: "testnet" })).toEqual([]);
-  });
 });
 
 describe("values that may be unset", () => {

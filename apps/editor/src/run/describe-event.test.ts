@@ -15,7 +15,7 @@ describe("describeEvent", () => {
     [{ type: "run:invalid", issues: [] }, "The script has errors and was not run."],
     [
       { type: "run:started", scriptId: "s", triggerId: "t", mode: "simulation", resumed: false },
-      "▶ Simulation in this browser (play money; nothing is sent to any chain), started by Block",
+      "▶ Simulation in this browser (play money), started by Block",
     ],
     [
       { type: "run:started", scriptId: "s", triggerId: "t", mode: "fork", resumed: false },

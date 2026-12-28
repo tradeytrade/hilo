@@ -7,7 +7,7 @@ function fakeFetch(response: Response | Error): typeof fetch {
 
 describe("checkRunnerHealth", () => {
   it("returns online with the parsed health payload", async () => {
-    const body = { status: "ok", version: "1.2.3", mainnetEnabled: false };
+    const body = { status: "ok", version: "1.2.3" };
     const status = await checkRunnerHealth(fakeFetch(Response.json(body)));
     expect(status).toEqual({ state: "online", health: body });
   });

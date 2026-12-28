@@ -74,7 +74,7 @@ function useMainnetIds(): ReadonlySet<string> {
   );
 }
 
-/** How a wallet is named in a list: one that holds real money says so, everywhere. */
+/** How a wallet is named in a list: a mainnet one says so, everywhere. */
 export function useWalletLabel(): (wallet: Pick<WalletRef, "id" | "label">) => string {
   const mainnet = useMainnetIds();
   return ({ id, label }) => (mainnet.has(id) ? `${label} · mainnet` : label);

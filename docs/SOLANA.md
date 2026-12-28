@@ -20,7 +20,7 @@ README says how to install Surfpool.
 | ---------------- | ------- | --------- | -------------------------------------- |
 | Surfpool fork    | Fork    | yes       | yes, over a copy of mainnet's pools    |
 | Solana Devnet    | Testnet | yes       | no: Jupiter only knows mainnet's pools |
-| Solana (mainnet) | Mainnet | yes       | yes, once it is turned on in Settings  |
+| Solana (mainnet) | Mainnet | yes       | yes                                    |
 
 ## What is different
 

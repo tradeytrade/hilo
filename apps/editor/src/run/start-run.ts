@@ -4,7 +4,7 @@ import { nodeRegistry } from "@hilo/nodes";
 import { useDocStore } from "../document/doc-store";
 import { issuesOf } from "../document/issues";
 import { scriptNetwork } from "../networks/script-network";
-import { MAINNET_OFF_HINT, networkProblem, placeName } from "../shell/modes";
+import { networkAnswer, placeName } from "../shell/modes";
 import { runnerFetch } from "../runner/client";
 import { walletRefOf } from "../runner/use-wallets";
 import { useUi } from "../ui-store";
@@ -38,10 +38,7 @@ export async function startRun(preferredTrigger?: string): Promise<string | unde
   if (!isConnected()) {
     return "Connect to the runner first: open the link it printed.";
   }
-  const { chains, connection } = useRunner.getState();
-  if (mode === "mainnet" && (connection.state !== "connected" || !connection.mainnetEnabled)) {
-    return MAINNET_OFF_HINT;
-  }
+  const { chains } = useRunner.getState();
   const prepared = prepareRun(preferredTrigger);
   if (typeof prepared === "string") {
     return prepared;
@@ -49,9 +46,9 @@ export async function startRun(preferredTrigger?: string): Promise<string | unde
   // The script says which network; the mode says which version of it.
   const network = scriptNetwork(prepared.graph);
   const chain = versionOf(network, mode);
-  const missing = networkProblem(mode, network, chains);
+  const missing = networkAnswer(mode, network, chains);
   if (chain === undefined || missing !== undefined) {
-    return `${missing ?? `${requireNetwork(network).name} cannot run here`}. Choose another mode or network.`;
+    return missing ?? `${requireNetwork(network).name} cannot run here.`;
   }
   const graph = moveToChain(prepared.graph, nodeRegistry, chain);
   // What fits the fork may not fit the testnet: a token may have no address there.

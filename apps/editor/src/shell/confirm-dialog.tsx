@@ -1,6 +1,5 @@
 import { Button } from "@hilo/ui";
 import { findChain, networkOfChain } from "@hilo/graph";
-import { ShieldAlert, TriangleAlert } from "lucide-react";
 import { clsx } from "clsx";
 import { Dialog } from "radix-ui";
 import { useState, type ReactElement } from "react";
@@ -47,7 +46,6 @@ function Question({
   const [problem, setProblem] = useState<string | undefined>();
   const stepUp = request.stepUp !== undefined;
   const passwordLabel = passwordOf(mainnet === undefined ? "development" : "mainnet");
-  const passwordName = passwordLabel.toLowerCase();
   const ready = !stepUp || password !== "";
 
   const answer = async (approve: boolean): Promise<void> => {
@@ -70,7 +68,7 @@ function Question({
       <Dialog.Portal>
         <Dialog.Overlay className="fixed inset-0 z-40 bg-chrome/70" />
         <Dialog.Content
-          aria-describedby="confirm-what"
+          aria-describedby="confirm-details"
           onEscapeKeyDown={(event) => {
             event.preventDefault();
           }}
@@ -86,10 +84,7 @@ function Question({
           )}
         >
           {mainnet !== undefined && (
-            <p className="flex items-center gap-2 bg-mainnet px-5 py-2 text-on-fill">
-              <TriangleAlert aria-hidden className="size-4 shrink-0" />
-              <strong>{mainnet}</strong>
-            </p>
+            <p className="bg-mainnet px-5 py-2 font-semibold text-on-fill">{mainnet}</p>
           )}
           <form
             className="p-5"
@@ -98,16 +93,14 @@ function Question({
               void answer(true);
             }}
           >
-            <div className="mb-1 flex items-baseline justify-between gap-3">
+            <div className="mb-3 flex items-baseline justify-between gap-3">
               <Dialog.Title className="text-base font-semibold">{request.title}</Dialog.Title>
               {waiting > 1 ? (
                 <span className="shrink-0 text-xs text-muted">1 of {waiting} waiting</span>
               ) : null}
             </div>
-            <p id="confirm-what" className="mb-3 text-muted">
-              Check every line. Approving signs exactly what is listed here and sends it.
-            </p>
             <dl
+              id="confirm-details"
               aria-label="Transaction details"
               tabIndex={0}
               className="mb-4 max-h-[50vh] space-y-1 overflow-y-auto rounded-md bg-panel-2 p-3"
@@ -120,13 +113,8 @@ function Question({
               ))}
             </dl>
             {stepUp ? (
-              <div className="mb-4 rounded-md border border-warn/60 p-3">
-                <p className="mb-2 flex items-start gap-2 text-warn">
-                  <ShieldAlert aria-hidden className="mt-0.5 size-4 shrink-0" />
-                  <span>
-                    {request.stepUp} Enter your {passwordName} to approve it.
-                  </span>
-                </p>
+              <div className="mb-4">
+                <p className="mb-2 text-muted">{request.stepUp}</p>
                 <label className="block">
                   <span className="mb-1 block text-muted">{passwordLabel}</span>
                   <input

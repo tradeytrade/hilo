@@ -111,11 +111,7 @@ export interface EndpointView {
 export type LimitPreset = "careful" | "normal" | "none";
 
 export interface MainnetView {
-  readonly mainnetEnabled: boolean;
-  /** Mainnet was turned on before, so its notice was shown. */
-  readonly mainnetNoticeSeen: boolean;
-  /** Null while mainnet is off. */
-  readonly mainnetKeystore: KeystoreStatus | null;
+  readonly mainnetKeystore: KeystoreStatus;
   readonly mainnetLimits: LimitPreset;
 }
 

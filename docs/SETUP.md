@@ -115,22 +115,20 @@ Testnets work without any setup. You need free test coins from a faucet: search 
 
 ## Mainnet
 
-Mainnet moves real money, and Hilo is experimental: you use it at your own risk, without warranty.
-
 1. **Set your own RPC** in `.env` for each network you want to send on (`BASE_RPC_URL`, `ETHEREUM_RPC_URL`,
-   `SOLANA_MAINNET_RPC_URL`…) and restart Hilo. Public RPCs are used for reading only.
-2. **Turn on mainnet** in Settings (the gear at the top right).
-3. **Create your mainnet vault** in Wallets → Mainnet. It has its own password and its own 24 words: write
+   `SOLANA_MAINNET_RPC_URL`…) and restart Hilo. Settings (the gear at the top right) lists which are ready.
+2. **Create your mainnet vault** in Wallets → Mainnet. It has its own password and its own 24 words: write
    them on paper. Choose its limits: Careful, Normal or No limits. You can change them later in Settings.
-4. **Start small.** Create two wallets, send a tiny amount to the first from an exchange or another wallet, and
-   run a Transfer block from one to the other before anything else.
+3. **Choose Mainnet** in the top bar and run a script. A first try: a Transfer of a tiny amount between two
+   wallets of your own.
 
-Optional: an RPC that keeps your transactions out of the public mempool until they land, for Ethereum, BNB
+Public RPCs are used for reading only. Optional: an RPC that keeps your transactions out of the public
+mempool until they land, for Ethereum, BNB
 Chain, Polygon and Solana. See `*_PROTECT_RPC_URL` in `.env.example`.
 
 ## Something does not work
 
-- **A note in Wallets says a public endpoint is used:** add your own URL, above, and restart.
+- **A note in Wallets says the RPC is limiting requests:** add your own URL, above, and restart.
 - **"anvil" or "surfpool" is not found:** check the folder, or set `ANVIL_PATH` or `SURFPOOL_PATH`.
 - **The sign-in link does not open the editor:** each link works once. The terminal shows a new one.
 - **The port is taken:** another Hilo is probably still open. Change `HILO_RUNNER_PORT` if it is something else.

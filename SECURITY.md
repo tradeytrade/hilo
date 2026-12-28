@@ -2,8 +2,7 @@
 
 Hilo handles wallet keys, so security reports matter, however small.
 
-**Hilo is experimental.** It has been reviewed internally, not audited by an outside party. Sending on
-mainnet is available, at your own risk and with no warranty.
+Hilo has been reviewed internally, not audited by an outside party.
 
 ## Report a problem
 
@@ -20,7 +19,7 @@ when the fix is published, unless you prefer not to be.
 
 - Anything that reads, leaks or uses a key or recovery phrase without the vault password.
 - A transaction that is signed without approval, or differs from what the dialog showed.
-- A way around a spending limit, a schedule's budget, the kill switch or the mainnet switch.
+- A way around a spending limit, a schedule's budget or the kill switch.
 - A website, or another user of the computer, that can reach the runner.
 
 Malware running as your own user is outside what Hilo can protect against. The

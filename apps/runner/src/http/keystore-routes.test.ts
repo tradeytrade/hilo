@@ -140,31 +140,28 @@ describe("keystore and wallet routes", () => {
     expect((await status()).state).toBe("locked");
   });
 
-  it("lists only forks and testnets while mainnet is off", async () => {
+  it("lists every network the runner can use", async () => {
     const { chains } = (await runner.call("GET", "/api/v1/chains")).json<{
-      chains: { key: string }[];
+      chains: { key: string; network: string }[];
     }>();
-    expect(chains.map((chain) => chain.key)).toEqual([
-      "anvil-base-fork",
-      "anvil-arbitrum-fork",
-      "anvil-optimism-fork",
-      "anvil-polygon-fork",
-      "anvil-bnb-fork",
-      "base-sepolia",
-      "arbitrum-sepolia",
-      "op-sepolia",
-      "polygon-amoy",
-      "bnb-testnet",
-      "sepolia",
-      "solana-fork",
-      "solana-devnet",
-    ]);
-    const mainnet = await runner.call("GET", "/api/v1/wallets/balances?chain=base");
-    expect(mainnet.statusCode).toBe(400);
-    expect(mainnet.json<{ error: string }>().error).toMatch(/^Mainnet is off/);
-    const solana = await runner.call("GET", "/api/v1/wallets/balances?chain=solana");
-    expect(solana.statusCode).toBe(400);
-    expect(solana.json<{ error: string }>().error).toMatch(/^Mainnet is off/);
+    expect(chains.filter(({ network }) => network === "mainnet")).toHaveLength(7);
+    expect(chains.filter(({ network }) => network !== "mainnet").map((chain) => chain.key)).toEqual(
+      [
+        "anvil-base-fork",
+        "anvil-arbitrum-fork",
+        "anvil-optimism-fork",
+        "anvil-polygon-fork",
+        "anvil-bnb-fork",
+        "base-sepolia",
+        "arbitrum-sepolia",
+        "op-sepolia",
+        "polygon-amoy",
+        "bnb-testnet",
+        "sepolia",
+        "solana-fork",
+        "solana-devnet",
+      ],
+    );
   });
 
   it("validates bodies without echoing them", async () => {

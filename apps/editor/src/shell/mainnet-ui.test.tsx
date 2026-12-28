@@ -14,11 +14,10 @@ import { useScriptWallets, useWalletLabel } from "../runner/use-wallets";
 import { useUi } from "../ui-store";
 import { ConsolePanel } from "./console-panel";
 import { HistoryTab } from "./history-tab";
-import { MAINNET_OFF_HINT } from "./modes";
 import { MainnetTag } from "./place-tag";
 import { WalletsTab } from "./wallets-tab";
 
-const NEEDS = "Base on mainnet needs BASE_RPC_URL in .env: a provider's URL with your own key.";
+const NEEDS = "Add BASE_RPC_URL to .env to use Base on mainnet, then restart Hilo.";
 const chain = (
   key: string,
   name: string,
@@ -43,7 +42,7 @@ const wallet = (id: string, kind: RunnerWallet["vault"], digit: string): RunnerW
   address: `0x${digit.repeat(40)}`,
   label: "Main",
 });
-const CONNECTED: Connection = { state: "connected", version: "1", mainnetEnabled: true };
+const CONNECTED: Connection = { state: "connected", version: "1" };
 
 function script(walletId: string): Graph {
   return GraphSchema.parse({
@@ -84,7 +83,6 @@ describe("mainnet can never pass for a test network", () => {
       balanceChain: "anvil-base-fork",
       keystore: status("development", "unlocked"),
       mainnetKeystore: status("mainnet", "locked"),
-      mainnetNoticeSeen: false,
       mainnetLimits: "careful",
       wallets: [wallet("dev", "development", "a"), wallet("real", "mainnet", "b")],
       walletsKnown: true,
@@ -97,39 +95,27 @@ describe("mainnet can never pass for a test network", () => {
     useRunner.setState({ mainnetKeystore: undefined, wallets: [], walletsKnown: false });
   });
 
-  it("shows the band and marks the tab in Mainnet mode, or with the mainnet vault open", () => {
+  it("marks the tab, and offers Lock while the mainnet vault is open, in any mode", async () => {
     render(<App connect={() => Promise.resolve(CONNECTED)} />);
-    const band = (): HTMLElement | null => screen.queryByRole("region", { name: "Mainnet" });
-    expect(band()).toBeNull();
-    expect(document.title).not.toMatch(/MAINNET/);
+    const lock = (): HTMLElement | null => screen.queryByRole("button", { name: "Lock vaults" });
+    expect(lock()).toBeNull();
+    expect(document.title).toBe("Hilo");
     act(() => {
       useUi.setState({ mode: "mainnet" });
     });
-    expect(band()).toHaveTextContent("MAINNET · real money");
     expect(document.title).toBe("● MAINNET · Hilo");
-    // A test mode with the mainnet vault open still has real money within reach.
     act(() => {
       useUi.setState({ mode: "fork" });
       useRunner.setState({ mainnetKeystore: status("mainnet", "unlocked") });
     });
-    expect(band()).toHaveTextContent("The mainnet vault is unlocked");
-    expect(
-      within(band() ?? document.body).getByRole("button", { name: "Lock vaults" }),
-    ).toBeVisible();
+    expect(document.title).toBe("● MAINNET · Hilo");
+    await userEvent.setup().click(lock()!);
+    expect(vi.mocked(fetch).mock.calls.map(([url]) => url)).toContain("/api/v1/keystore/lock");
     act(() => {
       useRunner.setState({ mainnetKeystore: status("mainnet", "locked") });
     });
-    expect(band()).toBeNull();
+    expect(lock()).toBeNull();
     expect(document.title).toBe("Hilo");
-  });
-
-  it("leaves Mainnet mode when the runner no longer allows it", () => {
-    render(<App connect={() => Promise.resolve(CONNECTED)} />);
-    act(() => {
-      useUi.setState({ mode: "mainnet" });
-      useRunner.setState({ connection: { ...CONNECTED, mainnetEnabled: false } });
-    });
-    expect(useUi.getState().mode).toBe("simulation");
   });
 
   it("names mainnet on console lines, runs and transactions", () => {
@@ -166,7 +152,7 @@ describe("mainnet can never pass for a test network", () => {
     render(<NetworkSelect />);
     await userEvent.setup().click(screen.getByRole("button", { name: "Network: Base mainnet" }));
     const base = screen.getByRole("menuitemradio", { name: /Base mainnet/ });
-    expect(base).toHaveTextContent("needs BASE_RPC_URL in .env");
+    expect(base).toHaveTextContent("Add BASE_RPC_URL to .env");
     expect(base).toHaveAttribute("aria-disabled", "true");
     expect(screen.getByRole("menuitemradio", { name: "Arbitrum mainnet" })).not.toHaveAttribute(
       "aria-disabled",
@@ -207,14 +193,12 @@ describe("mainnet can never pass for a test network", () => {
     expect(codes("real")).toEqual(["mainnet-off"]);
   });
 
-  it("does not start a mainnet run on a runner without mainnet, or a network without its RPC", async () => {
+  it("does not start a mainnet run without its RPC, and says only which setting to add", async () => {
     useUi.setState({ mode: "mainnet" });
     useDocStore
       .getState()
       .load({ ...script("real"), nodes: script("real").nodes.slice(0, 1), edges: [] });
-    expect(await startRun()).toContain("needs BASE_RPC_URL in .env");
-    useRunner.setState({ connection: { ...CONNECTED, mainnetEnabled: false } });
-    expect(await startRun()).toBe(MAINNET_OFF_HINT);
+    expect(await startRun()).toBe(NEEDS);
   });
 
   it("keeps the vaults apart in Wallets", async () => {
@@ -234,7 +218,7 @@ describe("mainnet can never pass for a test network", () => {
     await user.click(screen.getByRole("radio", { name: "Mainnet" }));
     expect(useRunner.getState().balanceChain).toBe("base");
     expect(labels()).toEqual(["0xbb"]);
-    // Play money is not listed under real money.
+    // Play money is not listed under mainnet.
     expect(screen.queryByRole("region", { name: "Simulated wallets" })).toBeNull();
     expect(networks()).toEqual(["Base", "Arbitrum One"]);
     await user.click(screen.getByRole("radio", { name: "Development" }));
@@ -262,12 +246,5 @@ describe("mainnet can never pass for a test network", () => {
     expect(await screen.findByText("Write these 24 mainnet words on paper")).toBeVisible();
     expect(create).toHaveBeenCalledWith(password, "normal");
     expect(development).not.toHaveBeenCalled();
-  });
-
-  it("shows one vault and no switch while mainnet is off", () => {
-    useRunner.setState({ mainnetKeystore: undefined });
-    render(<WalletsTab />);
-    expect(screen.queryByRole("radio", { name: "Mainnet" })).toBeNull();
-    expect(screen.getByRole("list", { name: "Wallets" })).toBeVisible();
   });
 });

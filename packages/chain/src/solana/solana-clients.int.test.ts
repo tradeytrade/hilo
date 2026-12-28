@@ -1,4 +1,3 @@
-import { MAINNET_OFF } from "../mainnet-gate";
 import { nativeToken, type SolanaAddress } from "@hilo/graph";
 import { address, none, some } from "@solana/kit";
 import { getMintEncoder, TOKEN_2022_PROGRAM_ADDRESS } from "@solana-program/token-2022";
@@ -52,8 +51,7 @@ describe.skipIf(findSurfpool() === undefined)("Solana clients on a local Surfpoo
     );
   });
 
-  it("refuses mainnet while it is off, and explains an unreachable fork", async () => {
-    expect(() => clients.config("solana")).toThrow(MAINNET_OFF);
+  it("explains an unreachable fork", async () => {
     const down = new SolanaClients({ HILO_SOLANA_FORK_RPC_URL: "http://127.0.0.1:1" });
     await expect(down.client("solana-fork")).rejects.toThrow(/pnpm start --solana/);
   });

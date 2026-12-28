@@ -346,12 +346,6 @@ describe("refusing to start", () => {
     ).toMatchObject({ error: { code: "unknown-trigger" } });
   });
 
-  it("keeps mainnet locked", async () => {
-    expect(await start(makeGraph([["s", "start"]], []), { mode: "mainnet" }).result).toMatchObject({
-      error: { message: /Mainnet is off/ },
-    });
-  });
-
   it("does not start when already cancelled or killed", async () => {
     const controller = new AbortController();
     controller.abort();

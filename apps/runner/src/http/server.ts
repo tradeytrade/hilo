@@ -9,7 +9,7 @@ import type { RunnerContext } from "./context";
 import { errorHandler, RequestError } from "./errors";
 import { keystoreRoutes } from "./routes/keystore";
 import { killSwitchRoutes } from "./routes/kill-switch";
-import { mainnetRoutes, mainnetView } from "./routes/mainnet";
+import { mainnetView } from "./routes/mainnet";
 import { metadataRoutes } from "./routes/metadata";
 import { notifyRoutes } from "./routes/notify";
 import { scheduleRoutes } from "./routes/schedules";
@@ -32,7 +32,6 @@ const SESSION_ENDED =
 export interface HealthResponse {
   readonly status: "ok";
   readonly version: string;
-  readonly mainnetEnabled: boolean;
 }
 
 declare module "fastify" {
@@ -118,7 +117,7 @@ export async function buildServer(
   await app.register(websocket, { options: { maxPayload: 64 * 1024 } });
 
   app.get("/api/v1/health", { config: { public: true } }, (): HealthResponse => {
-    return { status: "ok", version: RUNNER_VERSION, mainnetEnabled: ctx.mainnet.isOn() };
+    return { status: "ok", version: RUNNER_VERSION };
   });
 
   // Public, so the editor can check who it is talking to before it sends its session.
@@ -187,7 +186,7 @@ export async function buildServer(
         socket.send(data);
       },
     });
-    for (const vault of vaults.all()) {
+    for (const vault of [vaults.development, vaults.mainnet]) {
       socket.send(JSON.stringify({ type: "keystore", status: vault.status() }));
     }
     socket.on("close", remove);
@@ -195,7 +194,6 @@ export async function buildServer(
   });
 
   keystoreRoutes(app, ctx);
-  mainnetRoutes(app, ctx);
   walletRoutes(app, ctx);
   scriptRoutes(app, ctx);
   runRoutes(app, ctx);

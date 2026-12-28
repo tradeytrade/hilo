@@ -8,8 +8,9 @@ What has changed for people who use Hilo, newest first. The format follows
 
 ### Added
 
-- **Sending on mainnet**, experimental and at your own risk, without warranty. Turn it on in Settings; it needs
-  your own RPC for each network ([setup](docs/SETUP.md#mainnet)).
+- **Sending on mainnet.** A network works once its RPC is in `.env` ([setup](docs/SETUP.md#mainnet)).
+- Hilo opens in the mode you used last. The first time, that is Simulation.
+- **Lock** in the top bar while the mainnet vault is open.
 - **Mainnet limits: Careful, Normal or No limits**, chosen with the mainnet vault and changed in Settings.
 - A **Settings** window (the gear at the top right).
 - A public repository. Work before this date happened in a private one.
@@ -18,7 +19,10 @@ What has changed for people who use Hilo, newest first. The format follows
 
 ### Changed
 
-- `HILO_ENABLE_MAINNET` is no longer used: remove it from your `.env`.
+- Mainnet is always available: there is no switch, and `HILO_ENABLE_MAINNET` is no longer used. Remove it from
+  your `.env`.
+- Fewer warnings: the red band, the notice about real money and texts that only repeated the obvious are gone.
+  Networks and mainnet's red color stay, and so do real errors.
 - Mainnet asks once per transaction, like a testnet. There is nothing to type but the vault password, above
   your limits.
 

@@ -48,7 +48,7 @@ describe("picking wallets in a block", () => {
   beforeEach(() => {
     useDocStore.getState().load(emptyGraph());
     useRunner.setState({
-      connection: { state: "connected", version: "0.4.0", mainnetEnabled: false },
+      connection: { state: "connected", version: "0.4.0" },
       wallets: [
         wallet("w-sol", "Sol", "solana"),
         wallet("w-main", "Main"),

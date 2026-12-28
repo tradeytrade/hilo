@@ -4,9 +4,6 @@ import { z } from "zod";
 
 const percent = z.number().min(0).max(100);
 
-const ADMIN_NOTE =
-  "Admin controls are common for regulated stablecoins such as USDC and USDT; they do not block unless “Treat admin controls as blocking” is ticked.";
-
 export interface SafetyVerdict {
   /** Why the token goes through No. Empty: it goes through Yes. */
   readonly blocking: readonly string[];
@@ -81,11 +78,7 @@ export const checkTokenNode = defineNode({
         : `${symbol} failed the safety check: ${blocking.join("; ")}.`,
     );
     if (warnings.length > 0) {
-      const admin = !config.treatAdminControlsAsBlocking && report.adminControls.length > 0;
-      ctx.log(
-        "warn",
-        `${symbol} warnings: ${warnings.join("; ")}.${admin ? ` ${ADMIN_NOTE}` : ""}`,
-      );
+      ctx.log("warn", `${symbol} warnings: ${warnings.join("; ")}.`);
     }
     return {
       outputs: {
