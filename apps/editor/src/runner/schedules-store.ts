@@ -101,7 +101,10 @@ export async function createSchedule(
 
 /** Goes on with paused schedules: same expiry, and what is left of their budgets. */
 export async function resumeSchedules(ids: readonly string[], password: string): Promise<void> {
-  await runnerFetch("/api/v1/schedules/resume", { method: "POST", body: { ids, password } });
+  await runnerFetch("/api/v1/auto-signing/resume", {
+    method: "POST",
+    body: { vault: "development", schedules: ids, password },
+  });
   await loadSchedules();
 }
 

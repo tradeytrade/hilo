@@ -383,39 +383,28 @@ export class Scheduler {
     return graph === undefined ? undefined : behaviorHash(graph);
   }
 
-  /**
-   * Goes on with paused schedules, with the grants they have: same expiry, same budget, minus what
-   * they spent (ADR-0028 §C4). All of one vault, with its password; all of them or none.
-   */
-  async resume(ids: readonly string[], password: string): Promise<ScheduleView[]> {
-    this.#refuseWhileKilled();
+  /** The grants of paused schedules, for `resumePolicies`. Refuses one that needs a new grant. */
+  grantsToResume(ids: readonly string[]): string[] {
     // What was due while they were paused is counted as missed now, not run late.
     this.tick();
-    const grantIds = this.list()
-      .filter(({ id }) => ids.includes(id))
-      .map(({ scriptName, resumable, grantId }) => {
-        if (!resumable || grantId === undefined) {
-          throw new RequestError(
-            409,
-            `"${scriptName}" cannot be resumed as it was. Open the script, check it, and renew its schedule.`,
-          );
-        }
-        return grantId;
-      });
-    if (grantIds.length !== new Set(ids).size || grantIds.length === 0) {
-      throw new RequestError(404, "One of these schedules does not exist any more.");
-    }
-    try {
-      await this.o.grants.resume("development", grantIds, password);
-    } catch (error) {
-      throw error instanceof GrantError ? new RequestError(409, error.message) : error;
-    }
-    if (this.o.killSwitch.tripped) {
-      for (const id of grantIds) {
-        this.o.grants.pause(id, "The kill switch is on.");
+    const all = this.list();
+    return ids.map((id) => {
+      const found = all.find((schedule) => schedule.id === id);
+      if (found === undefined) {
+        throw new RequestError(404, "One of these schedules does not exist any more.");
       }
-      this.#refuseWhileKilled();
-    }
+      if (!found.resumable || found.grantId === undefined) {
+        throw new RequestError(
+          409,
+          `"${found.scriptName}" cannot be resumed as it was. Open the script, check it, and renew its schedule.`,
+        );
+      }
+      return found.grantId;
+    });
+  }
+
+  /** Their grants sign again: the schedules go on. */
+  resumed(grantIds: readonly string[]): void {
     for (const schedule of this.#schedules) {
       if (schedule.grantId !== undefined && grantIds.includes(schedule.grantId)) {
         schedule.state = "active";
@@ -426,7 +415,6 @@ export class Scheduler {
       }
     }
     this.#save();
-    return this.list().filter(({ id }) => ids.includes(id));
   }
 
   /**

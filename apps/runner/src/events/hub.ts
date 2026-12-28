@@ -24,6 +24,8 @@ export type HubMessage =
   | ({ readonly type: "mainnet" } & MainnetView)
   /** The schedules changed (the editor reloads them). */
   | { readonly type: "schedules" }
+  /** A rule changed, or one signed something (the editor reloads them). */
+  | { readonly type: "auto-signing" }
   /** A wallet was created or renamed, perhaps by a run. */
   | { readonly type: "wallets" }
   /** The development vault was reset: its wallets, schedules and run history are gone. */

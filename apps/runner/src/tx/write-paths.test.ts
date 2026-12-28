@@ -129,6 +129,15 @@ const ALLOWED: Record<string, { pattern: RegExp; files: string[] }> = {
       "apps/runner/src/tx/solana-pipeline.ts",
     ],
   },
+  // The same for the owner's rules (ADR-0028 §C3): the pipeline asks after its simulation.
+  "minting an authorization by rule": {
+    pattern: /authorizePolicy/,
+    files: [
+      "apps/runner/src/tx/confirmations.ts",
+      "apps/runner/src/tx/pipeline.ts",
+      "apps/runner/src/tx/solana-pipeline.ts",
+    ],
+  },
 };
 
 describe("every on-chain write goes through the pipeline", () => {
@@ -177,7 +186,8 @@ describe("every on-chain write goes through the pipeline", () => {
     expect(body.indexOf("consumeAuthorization(")).toBeLessThan(body.indexOf("withPrivateKey("));
     // The keys held for grants too: only `heldFor` reads them, after the authorization.
     expect(body.indexOf("consumeAuthorization(")).toBeLessThan(body.indexOf("heldFor(held"));
-    expect(keystore?.text.match(/#grantKeys\.get\(/g)).toHaveLength(3);
+    // The other two are `holdsGrant`, which answers with a boolean, and `releaseGrant`, which wipes.
+    expect(keystore?.text.match(/#grantKeys\.get\(/g)).toHaveLength(4);
     // Solana: the blockhash rule and the authorization, both before the key.
     const solana = keystore?.text.split("signSolanaTransaction(")[1] ?? "";
     const key = solana.indexOf("withPrivateKey(");
@@ -247,4 +257,28 @@ describe("every on-chain write goes through the pipeline", () => {
       expect(pipeline.indexOf("keystore.sign")).toBeGreaterThan(used);
     });
   }
+
+  it("a rule is asked about a simulated transaction, and signs only while it is active", () => {
+    const textOf = (file: string): string =>
+      files.find((source) => source.file.endsWith(file))?.text ?? "";
+    const evm = textOf("tx/pipeline.ts");
+    expect(evm.indexOf('#trace("simulate")')).toBeGreaterThan(-1);
+    expect(evm.indexOf("rules?.evm(")).toBeGreaterThan(evm.indexOf('#trace("simulate")'));
+    // On Solana it takes a `Prepared`, which only `#prepare` makes, after its simulation.
+    const solana = textOf("tx/solana-pipeline.ts");
+    const asks = solana.split("rules?.solana(").slice(1);
+    expect(asks).toHaveLength(4);
+    for (const ask of asks) {
+      expect(ask.slice(0, 200)).toContain("askOf(prepared)");
+    }
+    for (const [text, signs] of [
+      [evm, 1],
+      [solana, 2],
+    ] as const) {
+      expect(text.split("this.#ruleStillActive(permit);")).toHaveLength(signs + 1);
+      // Each authorization by rule names a permit: only `Rules.permit` makes one, charged.
+      const mints = [...text.matchAll(/authorizePolicy\(([^)]*)\)/g)].map(([, args]) => args);
+      expect(mints.every((args) => args?.endsWith(", permit.id"))).toBe(true);
+    }
+  });
 });

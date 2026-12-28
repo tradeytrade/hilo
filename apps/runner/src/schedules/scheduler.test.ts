@@ -372,7 +372,11 @@ describe("the scheduler", () => {
     expect(paused).toMatchObject({ state: "paused", resumable: true });
     expect(paused.grant?.budgets).toEqual(before.grant?.budgets);
     const resume = (ids: string[], password = TEST_PASSWORD) =>
-      runner.call("POST", "/api/v1/schedules/resume", { ids, password });
+      runner.call("POST", "/api/v1/auto-signing/resume", {
+        vault: "development",
+        schedules: ids,
+        password,
+      });
     expect((await resume([paused.id], "wrong password")).statusCode).toBe(401);
     expect((await resume([paused.id, "gone"])).statusCode).toBe(404);
     expect((await only()).state).toBe("paused");
@@ -396,8 +400,9 @@ describe("the scheduler", () => {
     const { id } = await only();
     const resume = async () =>
       (
-        await runner.call("POST", "/api/v1/schedules/resume", {
-          ids: [id],
+        await runner.call("POST", "/api/v1/auto-signing/resume", {
+          vault: "development",
+          schedules: [id],
           password: TEST_PASSWORD,
         })
       ).statusCode;

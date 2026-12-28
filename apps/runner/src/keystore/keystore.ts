@@ -474,10 +474,11 @@ export class Keystore {
     transaction: UnsignedTransaction,
   ): Hex {
     this.#assertMaySignFor(transaction.chainId);
-    const granted = authorization.level === "granted";
-    const held = granted ? this.#grantKeys.get(authorization.grantId ?? "") : undefined;
+    const { grantId } = authorization;
+    const granted = grantId !== undefined;
+    const held = granted ? this.#grantKeys.get(grantId) : undefined;
     if (granted && held === undefined) {
-      throw new KeystoreError("locked", "Refusing to sign: the schedule's grant has ended.");
+      throw new KeystoreError("locked", "Refusing to sign: the grant or rule has ended.");
     }
     const wallets = granted ? undefined : this.wallets();
     // Only what the approved digest covers may be signed: no contract creation (no `to`), no
@@ -551,10 +552,11 @@ export class Keystore {
     newAccount?: SolanaAddress,
   ): { readonly wire: string; readonly signature: string } {
     this.#assertMaySignFor(chainKey);
-    const granted = authorization.level === "granted";
-    const held = granted ? this.#grantKeys.get(authorization.grantId ?? "") : undefined;
+    const { grantId } = authorization;
+    const granted = grantId !== undefined;
+    const held = granted ? this.#grantKeys.get(grantId) : undefined;
     if (granted && held === undefined) {
-      throw new KeystoreError("locked", "Refusing to sign: the schedule's grant has ended.");
+      throw new KeystoreError("locked", "Refusing to sign: the grant or rule has ended.");
     }
     const wallets = granted ? undefined : this.wallets();
     const message = inspectMessage(messageBytes);
@@ -567,13 +569,13 @@ export class Keystore {
     }
     const accountKey = newAccount && this.#newAccounts.get(newAccount);
     if (newAccount !== undefined) {
-      if (!granted && accountKey === undefined) {
+      if (authorization.level !== "granted" && accountKey === undefined) {
         throw new KeystoreError(
           "locked",
           "Refusing to sign: the new account's key is gone. It works once, and locking the vault wipes it. Run this again.",
         );
       }
-      if (granted || !message.created.includes(address(newAccount))) {
+      if (authorization.level === "granted" || !message.created.includes(address(newAccount))) {
         throw new KeystoreError(
           "mismatch",
           "Refusing to sign: a new account signs only the transaction that creates it, approved by you.",
@@ -677,8 +679,11 @@ export class Keystore {
   }
 
   /** Whether a grant's keys are held (for status and tests). */
-  holdsGrant(grantId: string): boolean {
-    return this.#grantKeys.has(grantId);
+  holdsGrant(grantId: string, wallet?: string): boolean {
+    const held = this.#grantKeys.get(grantId);
+    return wallet === undefined
+      ? held !== undefined
+      : held?.some(({ address }) => address === wallet) === true;
   }
 
   /** Postpones the auto-lock. Called on every authenticated request. */

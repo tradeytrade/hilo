@@ -1,35 +1,45 @@
 import { swapRouter02Abi } from "@hilo/chain";
-import { exchangeOn } from "@hilo/graph";
 import { decodeFunctionData, erc20Abi, getAddress, type Address, type Hex } from "viem";
 import type { WriteIntent } from "../tx/pipeline";
 import type { Spend } from "../tx/tx-store";
-import type { EvmGrant } from "./grants";
 
 const same = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCase();
 
 /** SwapRouter02's placeholder for "the router itself", used before unwrapping WETH. */
 const ROUTER_ITSELF = "0x0000000000000000000000000000000000000002";
 
+/** What decides over the parts of a transaction, once they are decoded: a grant, or a rule. */
+export interface EvmScope {
+  /** The wallet: what a swap brings must arrive there. */
+  readonly address: Address;
+  readonly chainKey: string;
+  /** The router of the network's exchange, if swaps are allowed. */
+  readonly router: Address | undefined;
+  readonly allows: (recipient: Address) => boolean;
+  /** Why an approval is refused, or undefined. */
+  readonly approvalRefusal: (
+    spender: Address,
+    token: Address,
+    amount: bigint,
+  ) => string | undefined;
+}
+
 /** Why an EVM grant does not cover what a transaction does, or undefined if it does. */
 export function evmTargetRefusal(
-  grant: EvmGrant,
+  grant: EvmScope,
   intent: WriteIntent,
   spends: readonly Spend[],
 ): string | undefined {
-  const allowedRecipient = (to: Address): boolean =>
-    grant.recipients.some((recipient) => same(recipient, to));
   switch (intent.purpose) {
     case "transfer": {
       if (intent.data === "0x") {
-        return allowedRecipient(intent.to)
-          ? undefined
-          : `${intent.to} is not an allowed recipient.`;
+        return grant.allows(intent.to) ? undefined : `${intent.to} is not an allowed recipient.`;
       }
       const call = decode(intent);
       if (call?.functionName !== "transfer") {
         return "This transfer calls something other than an ERC-20 transfer.";
       }
-      if (!allowedRecipient(call.args[0])) {
+      if (!grant.allows(call.args[0])) {
         return `${call.args[0]} is not an allowed recipient.`;
       }
       // The amount encoded must be the amount counted against the budget.
@@ -43,14 +53,7 @@ export function evmTargetRefusal(
       if (call?.functionName !== "approve") {
         return "This is not an ERC-20 approval.";
       }
-      if (grant.router === undefined || !same(call.args[0], grant.router)) {
-        return `Approvals are allowed only to the ${exchangeOn(grant.chainKey) ?? "exchange"} router, for swaps.`;
-      }
-      const budget = grant.budgets.find((candidate) => same(candidate.token, intent.to));
-      if (budget === undefined || call.args[1] > budget.perTx) {
-        return "The approval is larger than the grant allows per transaction.";
-      }
-      return undefined;
+      return grant.approvalRefusal(call.args[0], intent.to, call.args[1]);
     }
     case "swap":
       if (grant.router === undefined || !same(intent.to, grant.router)) {
@@ -83,7 +86,7 @@ function decode(intent: WriteIntent) {
  * transaction declares (the value for the native coin, otherwise its token spend).
  */
 function swapRefusal(
-  grant: EvmGrant,
+  grant: EvmScope,
   intent: WriteIntent,
   spends: readonly Spend[],
 ): string | undefined {

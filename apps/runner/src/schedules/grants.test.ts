@@ -288,7 +288,7 @@ describe("schedule grants (ADR-0019)", () => {
 
   it("resumes several with one password, or none of them", async () => {
     const [a, b] = [await granted(), await granted()];
-    runner.ctx.grants.pauseAll("Paused.");
+    runner.ctx.policies.pauseAll("Paused.");
     const resume = (ids: string[], password = TEST_PASSWORD) =>
       runner.ctx.grants.resume("development", ids, password);
     const held = () => [a, b].map((id) => runner.ctx.keystore.holdsGrant(id));
@@ -336,7 +336,7 @@ describe("schedule grants (ADR-0019)", () => {
         maxFeePerGas: 1n,
         maxPriorityFeePerGas: 1n,
       }),
-    ).toThrow(/grant has ended/);
+    ).toThrow(/grant or rule has ended/);
   });
 
   it("runs that are not bound to a grant still ask", async () => {

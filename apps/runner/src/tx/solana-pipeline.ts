@@ -36,6 +36,8 @@ import {
 } from "@solana-program/compute-budget";
 import { getTransferSolInstruction } from "@solana-program/system";
 import type { Vaults } from "../keystore/vaults";
+import type { RuleGate, SolanaAsk } from "../policies/rule-gate";
+import type { Permit } from "../policies/rules";
 import type { Grants } from "../schedules/grants";
 import type { Authorization } from "./authorization";
 import type { ConfirmationBroker } from "./confirmations";
@@ -46,8 +48,11 @@ import type { SpendingLimits } from "./limits";
 import {
   PreflightError,
   keepingOutcome,
+  ruleStopped,
+  sayRule,
   sleep,
   vaultRefusal,
+  withRule,
   type Origin,
   type Stage,
   type TxStatus,
@@ -155,6 +160,7 @@ export interface SolanaPipelineOptions extends MainnetGate {
   readonly pollMs?: number;
   readonly onChange?: (id: string) => void;
   readonly grants?: Grants;
+  readonly rules?: RuleGate;
 }
 
 /** One transaction of a batch. `build` runs only if the step did not send it before. */
@@ -193,6 +199,12 @@ export interface BundleToSend {
   readonly tip: bigint;
   readonly tipAccount: SolanaAddress;
   readonly tries: number;
+}
+
+/** What a write is signed with, and the rule it is charged to, if one covered it. */
+interface Approved {
+  readonly authorization: Authorization;
+  readonly permit: Permit | undefined;
 }
 
 /** A write ready to be approved and signed. */
@@ -256,6 +268,10 @@ function counted(intent: SolanaWriteIntent): Spend[] {
 /** What a grant counts toward its SOL total only: the network fee and the rent. */
 function costsOf(intent: SolanaWriteIntent, changes: WalletChanges): bigint {
   return changes.fee + (intent.rent ?? 0n);
+}
+
+function askOf({ intent, changes }: Prepared): SolanaAsk {
+  return { intent, costs: costsOf(intent, changes) };
 }
 
 function sol(chainKey: SolanaChainKey, lamports: bigint): string {
@@ -370,28 +386,77 @@ export class SolanaPipeline {
     const stepUp = this.#limits(intent);
     this.#trace("confirm");
     const grantId = this.#o.grants?.grantIdOf(origin.runId);
-    const authorization =
+    const { authorization, permit } =
       grantId === undefined
-        ? await this.#o.broker.authorize({
-            runId: origin.runId,
-            chain: intent.chainKey,
-            title: intent.title,
-            lines: [
-              ...intent.lines,
-              ...this.#changeLines(intent.describe, prepared.changes),
-              ["Network fee", sol(intent.chainKey, prepared.changes.fee)],
-              ...this.#sentThrough(intent.chainKey),
-              ["Simulation", "Succeeded"],
-            ],
-            digest: prepared.digest,
-            stepUp,
-            signal: origin.signal,
-          })
-        : await this.#granted(prepared, grantId, stepUp);
+        ? await this.#attended(prepared, stepUp, origin)
+        : await this.#unattended(prepared, grantId, origin.runId);
+    const row = await this.#signAndSend(prepared, authorization, origin, permit);
+    return this.settle(row.id, origin);
+  }
+
+  /** Someone may be there: one of the owner's rules covers it, or the dialog asks. */
+  async #attended(
+    prepared: Prepared,
+    stepUp: string | undefined,
+    { runId, signal }: Origin,
+  ): Promise<Approved> {
+    const { intent, changes, digest } = prepared;
+    const above = this.#limits(intent, [], true) !== undefined;
+    const asked = await this.#o.rules?.solana(runId, [askOf(prepared)], above);
+    if (asked?.permit !== undefined) {
+      const { permit } = asked;
+      return { authorization: this.#o.broker.authorizePolicy(digest, permit.id), permit };
+    }
+    const authorization = await this.#o.broker.authorize({
+      runId,
+      chain: intent.chainKey,
+      title: intent.title,
+      lines: [
+        ...intent.lines,
+        ...this.#changeLines(intent.describe, changes),
+        ["Network fee", sol(intent.chainKey, changes.fee)],
+        ...this.#sentThrough(intent.chainKey),
+        ["Simulation", "Succeeded"],
+        ...(asked?.note === undefined ? [] : [["Auto-signing", asked.note] as const]),
+      ],
+      digest,
+      stepUp,
+      signal,
+    });
     if (authorization === undefined) {
       throw new PreflightError("confirm", "rejected", "Not approved, so nothing was sent.");
     }
-    return this.settle((await this.#signAndSend(prepared, authorization, origin)).id, origin);
+    return { authorization, permit: undefined };
+  }
+
+  /** Nobody is there to ask: the run's grant covers it, or a rule does, or it is refused. */
+  async #unattended(
+    prepared: Prepared,
+    grantId: string,
+    runId: string | undefined,
+    inside?: "batch-sell",
+  ): Promise<Approved> {
+    const { intent, changes, digest } = prepared;
+    const above = this.#limits(intent, [], true);
+    const refusal =
+      above === undefined
+        ? await this.#o.grants?.solanaRefusal(grantId, intent, costsOf(intent, changes))
+        : `${above} A scheduled run cannot ask for your vault password, so nothing was sent. Raise the limit or run the script yourself.`;
+    if (refusal === undefined) {
+      const authorization = this.#o.broker.authorizeGranted(digest, grantId);
+      return { authorization, permit: undefined };
+    }
+    const asked = await this.#o.rules?.solana(
+      runId,
+      [askOf(prepared)],
+      above !== undefined,
+      inside,
+    );
+    if (asked?.permit === undefined) {
+      throw new PreflightError(above === undefined ? "confirm" : "limits", "rejected", refusal);
+    }
+    const { permit } = asked;
+    return { authorization: this.#o.broker.authorizePolicy(digest, permit.id), permit };
   }
 
   /**
@@ -450,7 +515,22 @@ export class SolanaPipeline {
     const { runId, signal } = batch;
     const grantId = this.#o.grants?.grantIdOf(runId);
     let approved: Authorization[] | undefined;
-    if (grantId === undefined) {
+    // One rule for all of them, or the one dialog. In a scheduled run each is looked at in turn.
+    const asked =
+      grantId === undefined
+        ? await this.#o.rules?.solana(
+            runId,
+            ready.map(({ prepared }) => askOf(prepared)),
+            this.#anyAbove(ready.map(({ prepared }) => prepared.intent)),
+            "batch-sell",
+          )
+        : undefined;
+    const permit = asked?.permit;
+    if (permit !== undefined) {
+      approved = ready.map(({ prepared }) =>
+        this.#o.broker.authorizePolicy(prepared.digest, permit.id),
+      );
+    } else if (grantId === undefined) {
       const { title, lines, describe } = batch.dialog(
         ready.map(({ at }) => at),
         outcomes,
@@ -467,6 +547,7 @@ export class SolanaPipeline {
           ["Network fees", sol(chainKey, changes.fee)],
           ...this.#sentThrough(chainKey),
           ["Simulation", "Each succeeded on its own"],
+          ...(asked?.note === undefined ? [] : [["Auto-signing", asked.note] as const]),
         ],
         digests: ready.map(({ prepared }) => prepared.digest),
         stepUp: stepUps.find((each) => each !== undefined),
@@ -479,14 +560,27 @@ export class SolanaPipeline {
 
     for (const [i, { at, item, prepared }] of ready.entries()) {
       if (batch.stopOnFailure && outcomes.filter(isFailed).length > leftOut) {
+        permit?.releases.slice(i).forEach((release) => {
+          release();
+        });
         break;
       }
       try {
-        const authorization =
-          approved?.[i] ?? (await this.#granted(prepared, grantId ?? "", stepUps[i]));
-        const row = await this.#signAndSend(prepared, authorization, item.origin);
+        const own = permit && { ...permit, release: permit.releases[i] ?? permit.release };
+        const each = approved?.[i];
+        const { authorization, permit: rule } =
+          each === undefined
+            ? await this.#unattended(prepared, grantId ?? "", runId, "batch-sell")
+            : { authorization: each, permit: own };
+        const row = await this.#signAndSend(prepared, authorization, item.origin, rule);
         outcomes[at] = { status: "sent", settled: await this.settle(row.id, item.origin) };
       } catch (error) {
+        if (endsBatch(error)) {
+          // Nothing after this one is signed.
+          permit?.releases.slice(i + 1).forEach((release) => {
+            release();
+          });
+        }
         failed(at, error);
       }
     }
@@ -594,13 +688,7 @@ export class SolanaPipeline {
       // Signed before a crash: those very bytes land, or nothing does.
       return this.#landing(open, origin);
     }
-    if (this.#o.grants?.grantIdOf(runId) !== undefined) {
-      throw new PreflightError(
-        "confirm",
-        "rejected",
-        "A schedule cannot send a Bundle: it needs you to approve it. Run the script yourself.",
-      );
-    }
+    const scheduled = this.#o.grants?.grantIdOf(runId) !== undefined;
     const collected = this.#collected.get(bundleId(runId, key)) ?? [];
     assertBundle(collected.map(({ prepared }) => prepared.intent.chainKey));
     const all = await this.#withTip(collected, key, tip, tipAccount, origin);
@@ -623,15 +711,43 @@ export class SolanaPipeline {
     const creates = all.some(({ prepared }) => prepared.intent.newAccount !== undefined);
     const attempts = creates ? 1 : tries;
     const digests = all.map(({ prepared }) => prepared.digest);
-    const approved = await this.#o.broker.authorizeAll({
+    // Matched without the tip, which no block of the script asked for: it counts as a cost.
+    const asked = await this.#o.rules?.solana(
       runId,
-      chain: chainKey,
-      title: `Send a bundle of ${String(all.length)} transaction${all.length === 1 ? "" : "s"}`,
-      lines: this.#bundleLines(all, tip, attempts, creates),
-      digests: Array.from({ length: attempts }, () => digests).flat(),
-      stepUp,
-      signal: origin.signal,
-    });
+      collected.map(({ prepared }, at) => {
+        const ask = askOf(prepared);
+        const fees = all.reduce((sum, each) => sum + each.prepared.changes.fee, 0n);
+        const own = collected.reduce((sum, each) => sum + each.prepared.changes.fee, 0n);
+        const extra = at === collected.length - 1 ? tip + (fees > own ? fees - own : 0n) : 0n;
+        return { ...ask, costs: ask.costs + extra };
+      }),
+      this.#anyAbove(all.map(({ prepared }) => prepared.intent)),
+      "bundle",
+    );
+    const permit = asked?.permit;
+    if (scheduled && permit === undefined) {
+      throw new PreflightError(
+        "confirm",
+        "rejected",
+        "A schedule's grant does not cover a Bundle. Allow it with a rule in Settings, or run the script yourself.",
+      );
+    }
+    const everyDigest = Array.from({ length: attempts }, () => digests).flat();
+    const approved =
+      permit !== undefined
+        ? everyDigest.map((each) => this.#o.broker.authorizePolicy(each, permit.id))
+        : await this.#o.broker.authorizeAll({
+            runId,
+            chain: chainKey,
+            title: `Send a bundle of ${String(all.length)} transaction${all.length === 1 ? "" : "s"}`,
+            lines: [
+              ...this.#bundleLines(all, tip, attempts, creates),
+              ...(asked?.note === undefined ? [] : [["Auto-signing", asked.note] as const]),
+            ],
+            digests: everyDigest,
+            stepUp,
+            signal: origin.signal,
+          });
     if (approved === undefined) {
       throw new PreflightError("confirm", "rejected", "Not approved, so nothing was sent.");
     }
@@ -642,10 +758,22 @@ export class SolanaPipeline {
       const say = `attempt ${String(attempt + 1)} of ${String(attempts)}`;
       const wallets = [...new Set(all.map(({ prepared }) => prepared.intent.wallet.address))];
       // In one order for everyone, so two bundles cannot wait for each other.
-      const signed = await wallets.sort().reduceRight<() => Promise<SolanaTxRow[]>>(
-        (use, wallet) => () => this.#queue.run(`${chainKey}:${wallet}`, use),
-        () => this.#signTogether(all, authorizations, key, origin),
-      )();
+      const signed = await wallets
+        .sort()
+        .reduceRight<() => Promise<SolanaTxRow[]>>(
+          (use, wallet) => () => this.#queue.run(`${chainKey}:${wallet}`, use),
+          () => this.#signTogether(all, authorizations, key, origin, permit),
+        )()
+        .catch((error: unknown) => {
+          // At most one attempt lands, so the rule is charged once: it goes back if none was signed.
+          if (attempt === 0) {
+            permit?.release();
+          }
+          throw error;
+        });
+      if (attempt === 0) {
+        sayRule(origin, permit);
+      }
       origin.report?.note?.(`Bundle sent (${say}). Waiting for it to land.`);
       try {
         this.#trace("broadcast");
@@ -809,12 +937,17 @@ export class SolanaPipeline {
     authorizations: readonly Authorization[],
     key: string,
     origin: Origin,
+    permit: Permit | undefined,
   ): Promise<SolanaTxRow[]> {
     const before: SolanaWriteIntent[] = [];
     for (const [i, { prepared }] of all.entries()) {
-      const above = this.#limits(prepared.intent, before);
+      const above = this.#limits(prepared.intent, before, permit !== undefined);
       before.push(prepared.intent);
-      if (above !== undefined && authorizations[i]?.level !== "step-up") {
+      if (
+        above !== undefined &&
+        authorizations[i]?.level !== "step-up" &&
+        permit?.overridesLimits !== true
+      ) {
         throw new PreflightError(
           "limits",
           "rejected",
@@ -836,6 +969,7 @@ export class SolanaPipeline {
     if (this.#collected.get(bundleId(origin.runId, key)) === undefined) {
       throw new HiloError("stopped", "The bundle ended before it was signed. Nothing was sent.");
     }
+    this.#ruleStillActive(permit);
     this.#beforeSigning(origin);
     const signed = all.map(({ prepared, origin: own }, i) => {
       const authorization = authorizations[i];
@@ -844,7 +978,7 @@ export class SolanaPipeline {
         throw new Error("A transaction of the bundle was not approved.");
       }
       const { messageBytes, fee } = bytes;
-      return this.#sign(prepared, authorization, { recent, messageBytes }, own, fee);
+      return this.#sign(prepared, authorization, { recent, messageBytes }, own, fee, permit);
     });
     this.#trace("journal");
     return this.#o.store.recordAll(signed);
@@ -974,37 +1108,33 @@ export class SolanaPipeline {
     return { intent, units, price, changes, digest };
   }
 
-  /** Nobody is there to type the password, and nothing outside the grant may be signed. */
-  async #granted(
-    { intent, changes, digest }: Prepared,
-    grantId: string,
-    stepUp: string | undefined,
-  ): Promise<Authorization> {
-    if (stepUp !== undefined) {
-      throw new PreflightError(
-        "limits",
-        "rejected",
-        `${stepUp} A scheduled run cannot ask for your vault password, so nothing was sent. Raise the limit or run the script yourself.`,
-      );
+  /** Whether any of these, one after another, is above a spending limit. */
+  #anyAbove(intents: readonly SolanaWriteIntent[]): boolean {
+    return intents.some(
+      (intent, at) => this.#limits(intent, intents.slice(0, at), true) !== undefined,
+    );
+  }
+
+  #ruleStillActive(permit: Permit | undefined): void {
+    if (permit !== undefined && this.#o.rules?.isActive(permit.id) !== true) {
+      throw new PreflightError("confirm", "rejected", ruleStopped(permit));
     }
-    const refusal = await this.#o.grants?.solanaRefusal(grantId, intent, costsOf(intent, changes));
-    if (refusal !== undefined) {
-      throw new PreflightError("confirm", "rejected", refusal);
-    }
-    return this.#o.broker.authorizeGranted(digest, grantId);
   }
 
   async #signAndSend(
     prepared: Prepared,
     authorization: Authorization,
     origin: Origin,
+    permit: Permit | undefined,
   ): Promise<SolanaTxRow> {
     const { intent, units, price, digest } = prepared;
-    const grantId = this.#o.grants?.grantIdOf(origin.runId);
-    return this.#queue.run(`${intent.chainKey}:${intent.wallet.address}`, async () => {
+    const grantId = authorization.level === "granted" ? authorization.grantId : undefined;
+    let signedIt = false;
+    const sending = this.#queue.run(`${intent.chainKey}:${intent.wallet.address}`, async () => {
       // Again, under this wallet's lock: others may have been approved while the dialog was open.
-      const now = this.#limits(intent);
-      if (now !== undefined && authorization.level !== "step-up") {
+      const now = this.#limits(intent, [], authorization.grantId !== undefined);
+      const settled = authorization.level === "step-up" || permit?.overridesLimits === true;
+      if (now !== undefined && !settled) {
         throw new PreflightError(
           "limits",
           "rejected",
@@ -1016,6 +1146,7 @@ export class SolanaPipeline {
       // Prices and balances may have moved since the dialog opened.
       const again = await this.#simulate(intent, fresh.wire, false);
       this.#withinDeclared(intent, again.changes);
+      this.#ruleStillActive(permit);
       if (grantId !== undefined) {
         try {
           this.#o.grants?.useSolana(grantId, intent, costsOf(intent, again.changes));
@@ -1035,13 +1166,22 @@ export class SolanaPipeline {
         { recent, messageBytes: fresh.messageBytes },
         origin,
         again.changes.fee,
+        permit,
       );
+      signedIt = true;
       this.#trace("journal");
       const signed = this.#o.store.recordSigned(ready);
       this.#trace("broadcast");
       await this.#firstBroadcast(signed);
       origin.report?.submitted(signed);
+      sayRule(origin, permit);
       return signed;
+    });
+    return sending.catch((error: unknown) => {
+      if (!signedIt) {
+        permit?.release();
+      }
+      throw error;
     });
   }
 
@@ -1055,6 +1195,7 @@ export class SolanaPipeline {
     }: { readonly recent: RecentBlockhash; readonly messageBytes: Uint8Array },
     origin: Pick<Origin, "runId" | "stepKey" | "seq">,
     fee: bigint,
+    permit: Permit | undefined,
   ): NewSolanaTx {
     this.#trace("sign");
     const keystore = this.#o.vaults.forChain(intent.chainKey);
@@ -1087,7 +1228,7 @@ export class SolanaPipeline {
         computeUnitPrice: price.toString(),
         maxFee: fee.toString(),
       },
-      summary: summaryOf(intent),
+      summary: withRule(summaryOf(intent), permit),
       replaces: undefined,
       spends: counted(intent),
     };
@@ -1451,13 +1592,16 @@ export class SolanaPipeline {
   #limits(
     intent: SolanaWriteIntent,
     before: readonly SolanaWriteIntent[] = [],
+    preauthorized = false,
   ): string | undefined {
     const { wallet, chainKey, describe } = intent;
     const besides = before
       .filter((other) => other.wallet.address === wallet.address && other.chainKey === chainKey)
       .flatMap(counted);
-    return this.#o.limits.check(wallet.address, chainKey, counted(intent), describe, { besides })
-      .stepUp;
+    return this.#o.limits.check(wallet.address, chainKey, counted(intent), describe, {
+      besides,
+      preauthorized,
+    }).stepUp;
   }
 
   #changeLines(

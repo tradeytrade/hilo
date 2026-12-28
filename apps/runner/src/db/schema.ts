@@ -111,18 +111,19 @@ export const spendLedger = sqliteTable("spend_ledger", {
 });
 
 /**
- * What may be signed without asking (ADR-0028 §C): the grants of schedules. Never a key: those are
- * in the keystore's memory only, so after a restart every one of these is paused.
+ * What may be signed without asking (ADR-0028 §C): the grants of schedules, and the owner's rules.
+ * Never a key: those are in the keystore's memory only, so after a restart every one is paused.
  */
 export const policies = sqliteTable("policies", {
   id: text("id").primaryKey(),
+  kind: text("kind", { enum: ["schedule", "rule"] }).notNull(),
   vault: text("vault", { enum: [...VAULT_KINDS] }).notNull(),
-  state: text("state", { enum: ["active", "paused"] }).notNull(),
+  state: text("state", { enum: ["active", "paused", "expired"] }).notNull(),
   /** Why it is paused. */
   reason: text("reason"),
   /** What it allows, as JSON (bigints as decimal strings). */
   definition: text("definition").notNull(),
-  createdAt: integer("created_at").notNull(),
+  startedAt: integer("started_at").notNull(),
   expiresAt: integer("expires_at").notNull(),
 });
 
@@ -130,6 +131,7 @@ export const policies = sqliteTable("policies", {
 export const policySpends = sqliteTable("policy_spends", {
   id: integer("id").primaryKey({ autoIncrement: true }),
   policyId: text("policy_id").notNull(),
+  chain: text("chain").notNull(),
   /** `native`, or a token address (lowercase on EVM) or mint. */
   token: text("token").notNull(),
   amount: text("amount").notNull(),
