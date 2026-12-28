@@ -224,6 +224,8 @@ export function RuleForm({
   const missing = neededFor30Days(rule);
   const most = missing === undefined ? 720 : 168;
   const chosenScripts = rule.scripts === "any" ? [] : rule.scripts;
+  // A script is pinned unless the owner turned that off for the ones already chosen.
+  const pinned = chosenScripts.every((script) => script.pinned);
   const names = new Map(
     [...(editing === undefined || editing.scripts === "any" ? [] : editing.scripts), ...saved].map(
       ({ id, name }) => [id, name],
@@ -363,18 +365,18 @@ export function RuleForm({
             scripts:
               ids === "any"
                 ? "any"
-                : ids.map((id) => chosenScripts.find((s) => s.id === id) ?? { id, pinned: false }),
+                : ids.map((id) => chosenScripts.find((s) => s.id === id) ?? { id, pinned }),
           });
         }}
       />
       {rule.scripts !== "any" && rule.scripts.length > 0 && (
         <Check
-          checked={rule.scripts.every(({ pinned }) => pinned)}
-          onChange={(pinned) => {
-            change({ scripts: chosenScripts.map(({ id }) => ({ id, pinned })) });
+          checked={pinned}
+          onChange={(pin) => {
+            change({ scripts: chosenScripts.map(({ id }) => ({ id, pinned: pin })) });
           }}
         >
-          Only as they are now: editing a script ends its match
+          Pin to this script version
         </Check>
       )}
       <Check

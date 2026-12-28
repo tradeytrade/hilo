@@ -1,8 +1,13 @@
 import { VAULT_KINDS, vaultOfNetwork, type VaultKind } from "@hilo/graph";
 import { Button } from "@hilo/ui";
 import { ToggleGroup } from "radix-ui";
-import { useState, type ReactElement } from "react";
-import { pauseAll, useAutoSigning, type RuleView } from "../../runner/auto-signing-store";
+import { useEffect, useState, type ReactElement } from "react";
+import {
+  loadRules,
+  pauseAll,
+  useAutoSigning,
+  type RuleView,
+} from "../../runner/auto-signing-store";
 import { useRunner } from "../../runner/runner-store";
 import { useSchedules } from "../../runner/schedules-store";
 import { useUi } from "../../ui-store";
@@ -24,6 +29,12 @@ export function AutoSigningPage(): ReactElement {
   const [vault, setVault] = useState<VaultKind>(mode === "mainnet" ? "mainnet" : "development");
   const [form, setForm] = useState<{ readonly editing: RuleView | undefined }>();
   const now = useNow();
+  useEffect(() => {
+    // Whether a pinned script changed is only known when the rules are read.
+    if (connected) {
+      void loadRules().catch(() => undefined);
+    }
+  }, [connected]);
   if (!connected) {
     return <p className="text-xs text-muted">Connect to the runner first (see Wallets).</p>;
   }

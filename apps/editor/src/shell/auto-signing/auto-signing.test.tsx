@@ -13,6 +13,10 @@ import { AutoSigningBadge } from "./auto-signing-badge";
 import { AutoSigningPage } from "./auto-signing-page";
 
 const HOUR = 3_600_000;
+const SAVED = [
+  { id: "scr", name: "Weekly DCA", updatedAt: 0 },
+  { id: "scr2", name: "Sweep", updatedAt: 0 },
+];
 const vault = (kind: KeystoreStatus["kind"]): KeystoreStatus => ({
   kind,
   state: "unlocked",
@@ -40,6 +44,7 @@ const rule = (change: Partial<RuleView> = {}): RuleView => ({
   ],
   recipients: { any: false, ownWallets: true, addresses: [] },
   scripts: "any",
+  changedScripts: [],
   overrideLimits: false,
   state: "active",
   startedAt: Date.now(),
@@ -95,7 +100,7 @@ describe("auto-signing in the editor (ADR-0028 §C6)", () => {
       }
       const { rules } = useAutoSigning.getState();
       const { schedules } = useSchedules.getState();
-      return Promise.resolve(Response.json({ rules, schedules, scripts: [], telegram: false }));
+      return Promise.resolve(Response.json({ rules, schedules, scripts: SAVED, telegram: false }));
     });
     useUi.setState({ mode: "fork", settings: false });
     useAutoSigning.setState({ rules: [] });
@@ -245,6 +250,55 @@ describe("auto-signing in the editor (ADR-0028 §C6)", () => {
         },
       },
     });
+  });
+
+  it("pins a script to its version unless that is turned off", async () => {
+    render(<AutoSigningPage />);
+    await userEvent.click(screen.getByRole("button", { name: "New rule" }));
+    const form = screen.getByRole("region", { name: "New rule" });
+    await userEvent.type(within(form).getByLabelText("Name"), "DCA");
+    const box = (name: string): HTMLElement => within(form).getByRole("checkbox", { name });
+    await waitFor(async () => {
+      if (within(form).queryByRole("checkbox", { name: "Weekly DCA" }) === null) {
+        await userEvent.click(box("Any script"));
+      }
+      expect(box("Weekly DCA")).toBeInTheDocument();
+    });
+    if (!(box("Weekly DCA") as HTMLInputElement).checked) {
+      await userEvent.click(box("Weekly DCA"));
+    }
+    const pin = "Pin to this script version";
+    expect(box(pin)).toBeChecked();
+    await userEvent.click(box("Sweep"));
+    expect(box(pin)).toBeChecked();
+    // Once turned off, a script added later is not pinned either.
+    await userEvent.click(box(pin));
+    await userEvent.click(box("Sweep"));
+    await userEvent.click(box("Sweep"));
+    expect(box(pin)).not.toBeChecked();
+    const save = async (): Promise<void> => {
+      await userEvent.type(within(form).getByLabelText("Vault password"), "the password");
+      await userEvent.click(within(form).getByRole("button", { name: "Turn it on" }));
+    };
+    await save();
+    await waitFor(() => {
+      expect(sent[0]?.body).toMatchObject({
+        rule: {
+          scripts: [
+            { id: "scr", pinned: false },
+            { id: "scr2", pinned: false },
+          ],
+        },
+      });
+    });
+  });
+
+  it("says when a pinned script changed since", () => {
+    useAutoSigning.setState({ rules: [rule({ changedScripts: ["Weekly DCA"] })] });
+    render(<AutoSigningPage />);
+    expect(screen.getByRole("listitem", { name: "Pay a friend" })).toHaveTextContent(
+      '"Weekly DCA" changed since, so this rule does not sign for it.',
+    );
   });
 
   it("schedules on mainnet with its wallets and password, for 12 hours unless changed", async () => {

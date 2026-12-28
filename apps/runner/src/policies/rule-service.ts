@@ -45,6 +45,8 @@ export interface RuleView extends Omit<Rule, "caps" | "capMicroUsd"> {
   /** The longest it may last when it is renewed. */
   readonly maxHours: number;
   readonly caps: readonly CapView[];
+  /** Names of the pinned scripts that are not the pinned version any more. */
+  readonly changedScripts: readonly string[];
   /** How many transactions it signed in the last 24 hours. */
   readonly signedToday: number;
   /** The preset's cap in dollars and what counts toward it, in millionths. */
@@ -258,6 +260,15 @@ export class RuleService {
     return { id, name: graph.name, ...(pinned ? { hash: behaviorHash(graph) } : {}) };
   }
 
+  #changed({ scripts }: Rule): string[] {
+    return scripts === "any"
+      ? []
+      : scripts.flatMap(({ id, hash }) => {
+          const graph = hash === undefined ? undefined : this.o.scripts.get(id);
+          return graph === undefined || behaviorHash(graph) === hash ? [] : [graph.name];
+        });
+  }
+
   /** The token's name and decimals come from the chain, never from the editor (M5 review R1). */
   async #cap({ chain, token, ...amounts }: RuleInput["caps"][number]): Promise<TokenCap> {
     const info = await this.#token(chain, token);
@@ -326,6 +337,7 @@ export class RuleService {
       startedAt,
       expiresAt,
       maxHours: maxHours(definition),
+      changedScripts: this.#changed(definition),
       signedToday: policies.signed(id, day),
       capMicroUsd: definition.capMicroUsd?.toString(),
       microUsdToday: policies.spentUsd(id, day).toString(),

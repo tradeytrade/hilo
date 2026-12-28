@@ -24,6 +24,7 @@ What differs from the text of Part C below, and why:
 3. **Every cap can be left empty.** A rule without all of its amounts is not narrow, so it lasts 7 days at most. Without the dollar cap, "Auto-approve everything" also signs tokens whose price is unknown; if a cap is set later, those count as 0.
 4. **The top-bar indicator is short under 1900 px:** "AUTO-SIGNING" in red, or "Auto-signing" in amber. The number of rules and the time left are in its tooltip and its accessible name.
 5. **Grants and policies share one engine** (`apps/runner/src/policies/`). A schedule's grant is a policy of kind `schedule`, with its own fields and checks (`apps/runner/src/schedules/`). It is checked first, then the rules. A grant goes when it expires and its schedule stays; a rule stays listed as expired.
+6. **A script chosen for a rule is pinned to its current version by default** (the owner, 2026-12-28); the form can turn that off. When a pinned script changes, the rule is not paused: it stops matching that script, and its card says so. Editing and saving the rule covers the new version.
 
 ## Amendment (the owner, 2026-12-27)
 

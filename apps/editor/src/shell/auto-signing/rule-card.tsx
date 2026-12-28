@@ -46,6 +46,12 @@ export function RuleCard({
       {rule.state === "paused" && rule.reason !== undefined && (
         <p className="text-warn">{rule.reason}</p>
       )}
+      {rule.changedScripts.length > 0 && (
+        <p className="text-warn">
+          {rule.changedScripts.map((name) => `"${name}"`).join(", ")} changed since, so this rule
+          does not sign for it. Edit and save the rule to cover the new version.
+        </p>
+      )}
       <ul aria-label="Used" className="text-muted">
         <li>
           Signed {String(rule.signedToday)} in 24 h

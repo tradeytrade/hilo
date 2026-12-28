@@ -10,6 +10,7 @@ What has changed for people who use Hilo, newest first. The format follows
 
 - **Auto-signing rules** (Settings → Auto-signing): what a script may do without asking, by network, wallet,
   action, token, amount, recipient and script, until a date you choose. Everything else asks as before.
+  A script you choose is pinned to its current version, which you can turn off.
 - **Auto-approve everything**, off until you turn it on. On mainnet it suggests $100 a day, which you can change
   or remove.
 - **Schedules on mainnet**, and up to 30 days everywhere. The form says how many runs that covers.

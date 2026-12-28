@@ -48,6 +48,8 @@ export interface RuleView {
   readonly recipients: Recipients;
   readonly scripts:
     "any" | readonly { readonly id: string; readonly name: string; readonly hash?: string }[];
+  /** Names of the pinned scripts that are not the pinned version any more. */
+  readonly changedScripts: readonly string[];
   readonly overrideLimits: boolean;
   readonly state: "active" | "paused" | "expired";
   readonly reason?: string;

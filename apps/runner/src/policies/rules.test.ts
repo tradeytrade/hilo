@@ -439,8 +439,20 @@ describe("auto-signing rules (ADR-0028 §C)", () => {
       expect(rule.scripts).toEqual([
         { id: "scr", name: "Saved", hash: expect.any(String) as string },
       ]);
+      expect(rule.changedScripts).toEqual([]);
       // The run's script has another version.
       await asks(pay());
+      // Renaming it is no change; another block is, and saving the rule again covers it.
+      await runner.call("PUT", "/api/v1/scripts/scr", { ...graph, name: "Renamed" });
+      expect((await list())[0]?.changedScripts).toEqual([]);
+      const start = { id: "s", type: "trigger.onRun", position: { x: 0, y: 0 } };
+      await runner.call("PUT", "/api/v1/scripts/scr", { ...graph, nodes: [start] });
+      expect((await list())[0]?.changedScripts).toEqual(["Saved"]);
+      const again = await runner.call("PUT", `${RULES}/${rule.id}`, {
+        rule: input({ scripts: [{ id: "scr", pinned: true }] }),
+        password: TEST_PASSWORD,
+      });
+      expect(again.json<RuleView>().changedScripts).toEqual([]);
     });
 
     it("the preset turns on with its password, lasts a week at most, and turns off", async () => {
