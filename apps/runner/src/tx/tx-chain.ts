@@ -215,9 +215,10 @@ export class ViemTxChain implements TxChain {
     });
   }
 
+  /** Never viem's copy, which a clock that is set back would keep from expiring. */
   blockNumber(chainKey: string): Promise<bigint> {
     return this.chains.rpc(chainKey, "reading the block number", (client) =>
-      client.getBlockNumber(),
+      client.getBlockNumber({ cacheTime: 0 }),
     );
   }
 }

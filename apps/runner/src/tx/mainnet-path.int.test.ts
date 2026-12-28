@@ -1,6 +1,7 @@
 import {
   V3_DEXES,
   evmForks,
+  nativeUsdPrice,
   rpcConfig,
   startAnvil,
   type AnvilInstance,
@@ -316,6 +317,95 @@ describe.each(mainnets.map((config) => [config.name, config] as const))(
       expect(await nonce(main.address)).toBe(1);
       expect(current().ctx.pipeline.store.list()).toHaveLength(1);
     }, 180_000);
+
+    it("a rule signs what it covers, and nothing else, also after a restart", async () => {
+      const first = await start();
+      await newWallets("none");
+      // The price behind the dollar cap: the feed must answer with its pair and decimals.
+      const { timestamp } = await client.getBlock();
+      const price = await nativeUsdPrice(first.ctx.chains, key, Number(timestamp) * 1_000);
+      expect(price.answer).toBeGreaterThan(0n);
+
+      type Caps = readonly { token: string; perTx?: string; perDay?: string; buyOnly?: true }[];
+      const save = async (caps: Caps, id?: string): Promise<string> => {
+        const url = "/api/v1/auto-signing/rules";
+        const answer = await first.call(
+          id === undefined ? "POST" : "PUT",
+          id === undefined ? url : `${url}/${id}`,
+          {
+            password: TEST_MAINNET_PASSWORD,
+            rule: {
+              name: "Small ones",
+              vault: "mainnet",
+              networks: [key],
+              wallets: [main.id],
+              actions: ["transfer", "swap"],
+              anyToken: false,
+              caps: caps.map((cap) => ({ chain: key, ...cap })),
+              recipients: { any: false, ownWallets: true, addresses: [] },
+              scripts: "any",
+              overrideLimits: false,
+              hours: 24,
+            },
+          },
+        );
+        expect(answer.statusCode, answer.body).toBe(200);
+        return answer.json<{ id: string }>().id;
+      };
+      const native = { token: "native", perTx: above, perDay: coins(click * 20n) };
+      /** It ran without a dialog. */
+      const signs = async (graph: unknown): Promise<void> => {
+        expect(await run(graph)).toEqual(ok);
+        expect(confirmations.asked).toEqual([]);
+      };
+      /** One dialog, declined: nothing was signed. */
+      const asks = async (graph: unknown): Promise<void> => {
+        const before = await nonce(main.address);
+        confirmations.answer = "decline";
+        expect((await run(graph)).status).toBe("failed");
+        confirmations.answer = "approve";
+        expect(confirmations.asked).toHaveLength(1);
+        expect(await nonce(main.address)).toBe(before);
+      };
+
+      const id = await save([native]);
+      await signs(transfer(amountOf(small, coin)));
+      expect(await balance(savings.address)).toBe(parseEther(small));
+      await asks(transfer(amountOf(coins(click * 3n), coin)));
+      expect(line("Auto-signing")).toContain(`more than ${above} ${coin.symbol} per transaction`);
+      await asks(buy(above));
+      expect(await held(main.address)).toBe(0n);
+
+      // Listed as only bought: it is bought, and then it does not leave.
+      await save([native, { token: stable.address, buyOnly: true }], id);
+      await signs(buy(above));
+      const bag = await held(main.address);
+      expect(bag).toBeGreaterThan(0n);
+      await asks(transfer(rawOf(bag / 2n, stable)));
+
+      const view = () => current().ctx.ruleService.list()[0];
+      const { spentToday, expiresAt } = { ...view()?.caps[0], ...view() };
+      await first.close({ keep: true });
+      const second = await start(undefined, first.dir);
+      const keystore = second.ctx.vaults.forChain(key);
+      expect(view()).toMatchObject({ id, state: "paused", expiresAt });
+      expect(keystore.holdsGrant(id)).toBe(false);
+      const refused = await run(transfer(amountOf(small, coin)));
+      expect(refused.status).toBe("failed");
+      const resumed = await second.call("POST", "/api/v1/auto-signing/resume", {
+        vault: "mainnet",
+        rules: [id],
+        schedules: [],
+        password: TEST_MAINNET_PASSWORD,
+      });
+      expect(resumed.statusCode, resumed.body).toBe(200);
+      expect(view()).toMatchObject({ state: "active", expiresAt });
+      expect(view()?.caps[0]?.spentToday).toBe(spentToday);
+      await signs(transfer(amountOf(small, coin)));
+      expect(await balance(savings.address)).toBe(2n * parseEther(small));
+      expect(keystore.status().state).toBe("locked");
+      await asks(transfer(amountOf(coins(click * 3n), coin)));
+    }, 300_000);
 
     describe("crash while sending, then resume", () => {
       const CRASHES = ["before broadcast", "in the mempool", "after inclusion"] as const;

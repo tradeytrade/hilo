@@ -89,6 +89,8 @@ export interface WriteIntent {
    * the swap sets it: the router can only pull tokens in a transaction the wallet sends.
    */
   readonly approvalSpentByNextTx?: true;
+  /** The token that swap buys: a rule that does not allow it does not sign the approval either. */
+  readonly approvalBuys?: string;
   readonly title: string;
   readonly lines: readonly (readonly [string, string])[];
   /** "0.5 ETH", for messages about limits. */

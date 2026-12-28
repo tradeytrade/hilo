@@ -357,6 +357,7 @@ export class OnchainActions {
               deployment.venue,
             ),
             approvalSpentByNextTx: true,
+            approvalBuys: tokenOut,
           },
           originOf(step, first + SEQ.approve, 1),
         );

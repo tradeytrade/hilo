@@ -57,6 +57,7 @@ const pay: TxFacts = {
   recipient: FRIEND,
   spends: [{ token: "native", amount: 100n }],
   forSwap: undefined,
+  buys: undefined,
   costs: 1n,
   script: { id: "scr", hash: "v1" },
 };
@@ -105,6 +106,48 @@ describe("whether a rule covers a transaction (ADR-0028 §C1)", () => {
     ["one unit too much", { spends: [{ token: "native", amount: 101n }] }, /100 ETH per trans/],
   ])("does not cover %s", (_name, change, message) => {
     expect(reason(narrow, { ...pay, ...change })).toMatch(message);
+  });
+
+  describe("what a swap buys", () => {
+    const swap: TxFacts = { ...pay, actions: ["swap"], recipient: undefined, buys: USDC };
+    const rule: Rule = { ...narrow, actions: ["swap", "transfer"] };
+    const onlyBought: TokenCap = { ...cap(USDC), buyOnly: true };
+
+    it("has to be listed, unless any token is allowed", () => {
+      expect(reason(rule, swap)).toMatch(/does not allow buying this token/);
+      expect(reason({ ...rule, anyToken: true }, swap)).toBeUndefined();
+      expect(reason(everything, swap)).toBeUndefined();
+      expect(reason({ ...rule, caps: [...rule.caps, cap(USDC, 1n)] }, swap)).toBeUndefined();
+      expect(reason({ ...rule, caps: [...rule.caps, onlyBought] }, swap)).toBeUndefined();
+      // The coin that pays the fees is always listed, so selling for it needs nothing more.
+      const sale = { ...swap, spends: [{ token: USDC, amount: 1n }], buys: "native" };
+      expect(reason({ ...rule, caps: [...rule.caps, cap(USDC, 1n)] }, sale)).toBeUndefined();
+    });
+
+    it("on another network does not count", () => {
+      const elsewhere = { ...onlyBought, chain: "sepolia" };
+      expect(reason({ ...rule, caps: [...rule.caps, elsewhere] }, swap)).toMatch(/buying/);
+    });
+
+    it("may be only bought: then it never leaves, not even with any token allowed", () => {
+      const listed = { ...rule, caps: [...rule.caps, onlyBought] };
+      const send = { ...pay, spends: [{ token: USDC, amount: 1n }] };
+      const approval = {
+        ...swap,
+        spends: [],
+        forSwap: { token: USDC, amount: 1n },
+        buys: "native",
+      };
+      for (const each of [listed, { ...listed, anyToken: true }]) {
+        expect(reason(each, send)).toMatch(/does not allow this token/);
+        expect(reason(each, approval)).toMatch(/does not allow this token/);
+      }
+    });
+
+    it("needs no amounts, so the rule can still last 30 days", () => {
+      expect(notNarrow({ ...narrow, caps: [...narrow.caps, onlyBought] })).toBeUndefined();
+      expect(notNarrow({ ...narrow, caps: [...narrow.caps, cap(USDC)] })).toMatch(/a limit per/);
+    });
   });
 
   it("the preset still refuses the other vault, and bytes that do not do what they say", () => {
@@ -198,7 +241,11 @@ describe("whether a rule covers a transaction (ADR-0028 §C1)", () => {
         wallets: pick(["any", some(["w1", "w2"])] as const),
         actions: pick(["any", some(RULE_ACTIONS)] as const),
         anyToken: random(2) === 0,
-        caps: some(tokens).map((token) => cap(token, BigInt(random(9)), BigInt(random(20)))),
+        caps: some(tokens).map((token) =>
+          token !== "native" && random(3) === 0
+            ? { ...cap(token), buyOnly: true }
+            : cap(token, BigInt(random(9)), BigInt(random(20))),
+        ),
         recipients: {
           any: random(3) === 0,
           ownWallets: random(2) === 0,
@@ -217,6 +264,7 @@ describe("whether a rule covers a transaction (ADR-0028 §C1)", () => {
         recipient,
         spends: some(tokens).map((token) => ({ token, amount: BigInt(random(9)) })),
         forSwap: undefined,
+        buys: pick([undefined, ...tokens]),
         costs: BigInt(random(3)),
         script: { id: pick(["a", "b"]), hash: pick(["1", "2"]) },
       };
@@ -242,9 +290,13 @@ describe("whether a rule covers a transaction (ADR-0028 §C1)", () => {
         ...(rule.recipients.any ? people : []),
       ]);
       expect(recipient === undefined || receivers.has(recipient)).toBe(true);
+      const limitOf = (token: string): TokenCap | undefined =>
+        rule.caps.find((each) => each.token === token && each.chain === tx.chain);
+      expect(tx.buys === undefined || rule.anyToken || limitOf(tx.buys) !== undefined).toBe(true);
       for (const { token, amount } of tx.spends) {
-        const limit = rule.caps.find((each) => each.token === token && each.chain === tx.chain);
+        const limit = limitOf(token);
         expect(rule.anyToken || limit !== undefined).toBe(true);
+        expect(limit?.buyOnly).toBeUndefined();
         expect(amount <= (limit?.perTx ?? amount)).toBe(true);
         const fee = token === "native" ? tx.costs : 0n;
         expect(before + amount + fee <= (limit?.perDay ?? 1_000n)).toBe(true);

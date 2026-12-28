@@ -280,8 +280,17 @@ export class RuleService {
   }
 
   /** The token's name and decimals come from the chain, never from the editor (M5 review R1). */
-  async #cap({ chain, token, ...amounts }: RuleInput["caps"][number]): Promise<TokenCap> {
+  async #cap({ chain, token, buyOnly, ...amounts }: RuleInput["caps"][number]): Promise<TokenCap> {
     const info = await this.#token(chain, token);
+    if (buyOnly === true) {
+      if (token === "native") {
+        throw new RequestError(
+          400,
+          `${info.symbol} pays the network fees, so it cannot be only bought.`,
+        );
+      }
+      return { chain, ...info, buyOnly };
+    }
     const read = (text: string | undefined): bigint | undefined => {
       if (text === undefined || text === "") {
         return undefined;

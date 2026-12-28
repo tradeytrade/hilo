@@ -158,6 +158,18 @@ describe("auto-signing rules on Solana (ADR-0028 §C)", () => {
     expect(facts).toMatchObject({ actions: ["create-token"], recipient: STRANGER });
   });
 
+  it("reads what a swap buys, and leaves out a new token's first buy", async () => {
+    const swap: SolanaWriteIntent = {
+      ...pay(),
+      purpose: "swap",
+      receives: { token: STRANGER, amount: 1n },
+    };
+    const script = { id: "scr", hash: "v1" };
+    expect((await solanaFacts(swap, FEE, script))?.buys).toBe(STRANGER);
+    const create: SolanaWriteIntent = { ...swap, purpose: "create-token" };
+    expect((await solanaFacts(create, FEE, script))?.buys).toBeUndefined();
+  });
+
   describe("a batch", () => {
     const sell = (amounts: readonly bigint[], stopOnFailure = false) =>
       runner.ctx.solanaPipeline.sendBatch(

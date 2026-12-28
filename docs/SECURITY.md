@@ -251,12 +251,14 @@ A scheduled run has no one to confirm it, so it signs only within a **grant** ap
 - A rule names networks, wallets, actions, tokens with amounts (per transaction, per 24 hours, in
   total), recipients and scripts. The transaction is decoded, and **every** field has to match what its
   bytes do; anything else gets the usual dialog, or a refusal in a scheduled run.
+- Unless it allows any token, its list covers what a swap **buys** as well as what leaves the wallet. A
+  token listed as only bought never leaves under that rule.
 - The order does not change: simulation first (a failed one is never signed), then the spending limits,
   which still apply unless the rule was told to replace them, then the rule. It authorizes that one
   transaction, once, and what it spends is counted before signing, under the wallet's nonce lock.
 - An unlimited approval, a limit, a rule, the kill switch and the recovery words are never covered.
 - It lasts 7 days at most, or 30 if it names one wallet, one network, its actions, and every amount of
-  each token.
+  each token that may leave.
 - **"Auto-approve everything"** is off until you turn it on, for one vault. On mainnet it suggests $100 in any
   24 hours across all wallets and networks; you can change or remove that. With the cap, a transaction
   whose value is unknown is not signed. Turning it off and on, renewing it or a restart do not reset

@@ -29,6 +29,8 @@ export interface TxFacts {
   readonly spends: readonly Spend[];
   /** An exact approval for the swap that follows, which counts the amount itself. */
   readonly forSwap: Spend | undefined;
+  /** What a swap brings into the wallet, written as in `spends`. A new token's first buy has none. */
+  readonly buys: string | undefined;
   /** Network fees at their most, and account rent, in the native coin. */
   readonly costs: bigint;
   readonly script: ScriptFacts;
@@ -80,6 +82,7 @@ export function evmFacts(
     return undefined;
   }
   let recipient: string | undefined;
+  let buys: string | undefined = intent.approvalBuys;
   const undecoded = evmTargetRefusal(
     {
       address: wallet.address,
@@ -94,6 +97,9 @@ export function evmFacts(
         return amount === approval?.amount
           ? undefined
           : "The approval's encoded amount differs from what it declares.";
+      },
+      buys: (token) => {
+        buys = token;
       },
     },
     // A revocation is an approval of nothing.
@@ -114,6 +120,7 @@ export function evmFacts(
       ...(approval === undefined || forSwap ? [] : [approval]),
     ]),
     forSwap: forSwap ? summed(chain, [approval])[0] : undefined,
+    buys: buys?.toLowerCase(),
     costs,
     script,
   };
@@ -157,6 +164,8 @@ export async function solanaFacts(
     recipient,
     spends: summed(chain, intent.spends),
     forSwap: undefined,
+    // The pipeline refuses to sign unless this much of it arrives.
+    buys: purpose === "swap" ? intent.receives?.token : undefined,
     costs,
     script,
   };

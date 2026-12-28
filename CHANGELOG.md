@@ -10,7 +10,8 @@ What has changed for people who use Hilo, newest first. The format follows
 
 - **Auto-signing rules** (Settings → Auto-signing): what a script may do without asking, by network, wallet,
   action, token, amount, recipient and script, until a date you choose. Everything else asks as before.
-  A script you choose is pinned to its current version, which you can turn off.
+  A script you choose is pinned to its current version, which you can turn off, and the tokens it buys are
+  listed for you. A rule buys only the tokens in its list, unless you tick "Any token".
 - **Auto-approve everything**, off until you turn it on. On mainnet it suggests $100 a day, which you can change
   or remove.
 - **Schedules on mainnet**, and up to 30 days everywhere. The form says how many runs that covers.
@@ -38,6 +39,8 @@ What has changed for people who use Hilo, newest first. The format follows
 
 ### Fixed
 
+- A transaction shows as confirmed up to four seconds sooner, and no longer waits when the computer's clock is
+  set back.
 - A run no longer ends because the RPC failed for a moment while it waited for a transaction.
 - An unclear answer from the RPC while sending no longer counts as "refused": Hilo looks for the transaction instead
   of offering to send it again.

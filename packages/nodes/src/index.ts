@@ -2,6 +2,7 @@ export { NODE_CATEGORIES, categoryLabel } from "./categories";
 export type { NodeCategoryId } from "./categories";
 export { DEMO_TEST, DEMO_USDC, createWeeklyDcaWorld, weeklyDca } from "./fixtures/weekly-dca";
 export { nodeRegistry } from "./registry";
+export { tokensBought } from "./tokens-bought";
 export { TEMPLATES } from "./templates/templates";
 export type { Template, TemplateWallets } from "./templates/templates";
 export { cronError } from "./shared/cron";

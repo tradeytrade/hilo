@@ -25,6 +25,41 @@ What differs from the text of Part C below, and why:
 4. **The top-bar indicator is short under 1900 px:** "AUTO-SIGNING" in red, or "Auto-signing" in amber. The number of rules and the time left are in its tooltip and its accessible name.
 5. **Grants and policies share one engine** (`apps/runner/src/policies/`). A schedule's grant is a policy of kind `schedule`, with its own fields and checks (`apps/runner/src/schedules/`). It is checked first, then the rules. A grant goes when it expires and its schedule stays; a rule stays listed as expired.
 6. **A script chosen for a rule is pinned to its current version by default** (the owner, 2026-12-28); the form can turn that off. When a pinned script changes, the rule is not paused: it stops matching that script, and its card says so. Editing and saving the rule covers the new version.
+7. **The token list also limits what a swap may buy** (the owner, 2026-12-28), unless "Any token" is ticked. Until then it only limited what may leave the wallet.
+   - What is bought is read from the swap's bytes on EVM, and on Solana from the amount the pipeline requires to arrive. The approval before a swap is held to the same token.
+   - A token can be listed as **only bought**: a rule may buy it and never send, sell or approve it. It needs no amounts, so the rule can still last 30 days. Choosing a script lists what it buys this way.
+   - The network's coin is always listed, because it pays the fees, so selling for it needs nothing more.
+   - Not counted as bought: a new token that a script itself creates (its action is token creation).
+   - Rules saved before this are not changed. One with a token list now asks for swaps into a token it does not list, until it is edited. "Any token" rules, "Auto-approve everything" and schedules sign what they did.
+
+### Price feeds
+
+Checked on 2026-12-28 against the official pages, and each contract or account read on its mainnet.
+
+**Chainlink:** [the address pages](https://docs.chain.link/data-feeds/price-feeds/addresses) (each network's Mainnet table), and the list those pages are built from (`https://reference-data-directory.vercel.app/feeds-<file>.json`). All answer with 8 decimals.
+
+| Network  | Address                                      | Pair        | Updates at least every |
+| -------- | -------------------------------------------- | ----------- | ---------------------- |
+| Ethereum | `0x5f4eC3Df9cbd43714FE2740f5E3616155c5b8419` | ETH / USD   | 3600 s                 |
+| Base     | `0x50015f8b17fb2C290Dde41fDc246ed0dcEE93a8b` | ETH / USD   | 1200 s                 |
+| Arbitrum | `0x639Fe6ab55C921f74e7fac1ee960C0B6293ba612` | ETH / USD   | 1755 s                 |
+| Optimism | `0x13e3Ee699D1909E989722E753853AE30b17e08c5` | ETH / USD   | 1200 s                 |
+| Polygon  | `0xAB594600376Ec9fD91F8e885dADF0CE036862dE0` | MATIC / USD | 27 s                   |
+| BNB      | `0x0567F2323251f0Aab15c8dFb1967E4e8A7D42aeE` | BNB / USD   | 27 s                   |
+
+- Polygon's feed keeps the coin's old name; Chainlink's list gives POL as its base asset.
+- Base used `0x71041dddad3595F9CEd3DcCFBe3D1F4b0a16Bb70` before: a genuine Chainlink feed with the same price, but the page lists it as the Shared SVR proxy, made for lending protocols and [possibly a little later](https://docs.chain.link/data-feeds/svr-feeds). Hilo now uses the standard one.
+
+**Pyth:** the [programs](https://docs.pyth.network/price-feeds/core/contract-addresses/solana), the [feed IDs](https://docs.pyth.network/pro/price-feed-ids) and the [sponsored accounts](https://docs.pyth.network/pro/sponsored-feeds). Each account belongs to the receiver program and holds its feed's ID, with 8 decimals.
+
+| Pair       | Account                                        |
+| ---------- | ---------------------------------------------- |
+| SOL / USD  | `7UVimffxr9ow1uXYxsr4LHAcV58mLzhmwaeKvJ1pjLiE` |
+| USDC / USD | `Dpw1EAVrSB1ibxiDQyTAW6Zip3J4Btk2x4SgApQCeFbX` |
+| USDT / USD | `HT2PLQBcG5EiCcNSaMHAjSgd9F98ecpATbk4Sk5oYuM`  |
+| ETH / USD  | `42amVS4KgzR9rA28tkVYqVXjq9Qa8dcZQMbH5EYFX6XC` |
+
+The code refuses a feed with another pair or other decimals, and an old price.
 
 ## Amendment (the owner, 2026-12-27)
 

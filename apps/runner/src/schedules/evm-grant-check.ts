@@ -1,4 +1,5 @@
-import { swapRouter02Abi } from "@hilo/chain";
+import { V3_DEXES, swapRouter02Abi } from "@hilo/chain";
+import type { ChainKey } from "@hilo/graph";
 import { decodeFunctionData, erc20Abi, getAddress, type Address, type Hex } from "viem";
 import type { WriteIntent } from "../tx/pipeline";
 import type { Spend } from "../tx/tx-store";
@@ -22,6 +23,8 @@ export interface EvmScope {
     token: Address,
     amount: bigint,
   ) => string | undefined;
+  /** Told which token a swap brings: `native`, or its address. */
+  readonly buys?: (token: string) => void;
 }
 
 /** Why an EVM grant does not cover what a transaction does, or undefined if it does. */
@@ -100,7 +103,8 @@ function swapRefusal(
   } catch {
     return "This swap is not a call the grant knows.";
   }
-  let swap: { recipient: Address; tokenIn: Address; amountIn: bigint } | undefined;
+  let swap:
+    { recipient: Address; tokenIn: Address; tokenOut: Address; amountIn: bigint } | undefined;
   let unwrapTo: Address | undefined;
   for (const data of inner) {
     let call;
@@ -111,7 +115,8 @@ function swapRefusal(
     }
     if (call.functionName === "exactInputSingle" && swap === undefined) {
       const [params] = call.args;
-      swap = { recipient: params.recipient, tokenIn: params.tokenIn, amountIn: params.amountIn };
+      const { recipient, tokenIn, tokenOut, amountIn } = params;
+      swap = { recipient, tokenIn, tokenOut, amountIn };
     } else if (call.functionName === "unwrapWETH9" && unwrapTo === undefined) {
       unwrapTo = call.args[1];
     } else {
@@ -121,7 +126,12 @@ function swapRefusal(
   if (swap === undefined) {
     return "This swap does not swap.";
   }
-  const receiver = same(swap.recipient, ROUTER_ITSELF) ? unwrapTo : swap.recipient;
+  const unwraps = same(swap.recipient, ROUTER_ITSELF);
+  const wrapped = V3_DEXES[grant.chainKey as ChainKey]?.wrappedNative;
+  grant.buys?.(
+    unwraps && wrapped !== undefined && same(swap.tokenOut, wrapped) ? "native" : swap.tokenOut,
+  );
+  const receiver = unwraps ? unwrapTo : swap.recipient;
   if (receiver === undefined || !same(receiver, grant.address)) {
     return "This swap pays out to someone other than the grant's wallet.";
   }
