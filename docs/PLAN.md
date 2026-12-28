@@ -26,13 +26,13 @@ Read this first in a new session; it is meant to be enough without any earlier c
 | Track 2 B: mainnet      | Done  | 2026-12-27 |
 | M8 Part 2, Track 3      | Done  | 2026-12-27 |
 | Mainnet sending         | Done  | 2026-12-27 |
-| Track 2 C: auto-signing | Next  | ADR-0028   |
+| Track 2 C: auto-signing | Done  | 2026-12-28 |
 
 **This repository** became public on 2026-12-27 and starts with one commit. The work before that was done
 in a private repository, so older pull requests and commits are not here.
 
-**Next:** Part C (auto-signing rules, Review and resume) in its own PR, with caps that are suggested and
-can be removed (ADR-0028, amendment), and its own short review.
+**Next:** a short review of Part C, if the owner wants one (ADR-0028). `pnpm demo:auto-signing` shows how
+it works; "Part C as built" in the ADR says what differs from the design.
 
 **Mainnet is a normal mode,** always available (the owner, 2026-12-28): no switch, one dialog per send, a limits
 preset, and no warnings that only repeat the obvious. The owner confirmed a first real transfer on Base. The

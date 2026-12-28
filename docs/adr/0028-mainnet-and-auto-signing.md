@@ -1,6 +1,6 @@
 # 0028. Mainnet, a separate mainnet vault, and auto-signing policies
 
-- Status: **Accepted** (approved by the owner on 2026-12-22, amended on 2026-12-27 and 2026-12-28)
+- Status: **Accepted** (approved by the owner on 2026-12-22, amended on 2026-12-27 and 2026-12-28; Part C built on 2026-12-28)
 - Date: 2026-12-22
 - Amends: 0007, 0017, 0019 (grants become one kind of policy and may last 30 days), 0022 §7, 0023 §10, 0025
 - Covers: Track 2, Parts B and C (`docs/PLAN.md`)
@@ -14,6 +14,16 @@ After a first real transfer on Base mainnet, mainnet becomes a normal mode. This
 3. **A first-time user starts in Simulation.** After that, Hilo opens in the mode used last in that browser.
 4. **Locking doesn't depend on a switch:** a Lock button in the top bar while the mainnet vault is open, and the 5-minute auto-lock.
 5. **Part C follows the same approach:** caps are suggested and can be removed, and no text is there only to warn.
+
+## Part C as built (2026-12-28)
+
+What differs from the text of Part C below, and why:
+
+1. **"Auto-approve everything" does not take a call that can't be decoded** (C1 said it would). Everything Hilo builds today can be decoded, so this only happens when the bytes do not do what the transaction says. Then the usual dialog asks.
+2. **SOL's price comes from Pyth on chain and from Jupiter,** the higher of the two, instead of a Chainlink feed. Hilo already read both.
+3. **Every cap can be left empty.** A rule without all of its amounts is not narrow, so it lasts 7 days at most. Without the dollar cap, "Auto-approve everything" also signs tokens whose price is unknown; if a cap is set later, those count as 0.
+4. **The top-bar indicator is short under 1900 px:** "AUTO-SIGNING" in red, or "Auto-signing" in amber. The number of rules and the time left are in its tooltip and its accessible name.
+5. **Grants and policies share one engine** (`apps/runner/src/policies/`). A schedule's grant is a policy of kind `schedule`, with its own fields and checks (`apps/runner/src/schedules/`). It is checked first, then the rules. A grant goes when it expires and its schedule stays; a rule stays listed as expired.
 
 ## Amendment (the owner, 2026-12-27)
 

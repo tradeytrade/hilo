@@ -56,11 +56,11 @@ ignores a `sessions.json` that others could change (all sessions end).
 | A code path that signs without a confirmation                                           | ✅ The keystore signs only with an authorization that only the confirmation broker issues, for exactly the fields approved, once. It checks this without calling the object it is given. ✅ A source test fails if any other file signs, broadcasts, touches a key or issues an authorization                                                                                                                                                                                                                                                  |
 | An approval of something other than what was shown                                      | ✅ The dialog sends back the digest of the fields it showed; any difference (amount, recipient, fees, data, nonce for replacements) is refused, and the question stays open                                                                                                                                                                                                                                                                                                                                                                    |
 | Malicious or corrupted script JSON                                                      | ✅ zod validation and migrations on every load, in the editor and in the runner. ✅ No `eval`/`new Function` (ESLint)                                                                                                                                                                                                                                                                                                                                                                                                                          |
-| Runaway scripts                                                                         | ✅ No exec cycles and a step budget. ✅ Spending limits per wallet and token, per transaction and per 24 hours. ✅ A kill switch: one click (or `POST /api/v1/kill-switch`) stops every run, ends every schedule grant and blocks new runs until the vault password resets it (§3.7)                                                                                                                                                                                                                                                           |
-| A script signing while you are away (schedules)                                         | ✅ Only with a grant you approve with the vault password, for one script (pinned by its behavior hash), one wallet and one network, with budgets per token, allowed recipients and an expiry of at most 7 days (§3.6). ✅ Anything outside it is refused, never asked: a scheduled run cannot step up. ✅ The global limits still apply on top                                                                                                                                                                                                 |
-| A stolen session schedules a script or raises a limit                                   | ✅ Creating or renewing a grant, changing or removing a limit, and resetting the kill switch all need the vault password. A session alone can pause or delete a schedule, and press the kill switch                                                                                                                                                                                                                                                                                                                                            |
+| Runaway scripts                                                                         | ✅ No exec cycles and a step budget. ✅ Spending limits per wallet and token, per transaction and per 24 hours. ✅ A kill switch: one click (or `POST /api/v1/kill-switch`) stops every run, pauses every rule and schedule, and blocks new runs until the vault password resets it (§3.7)                                                                                                                                                                                                                                                     |
+| A script signing while you are away (schedules)                                         | ✅ Only with a grant you approve with the vault password, for one script (pinned by its behavior hash), one wallet and one network, with budgets per token, allowed recipients and an expiry of at most 30 days (§3.6). ✅ Anything outside it is refused, never asked: a scheduled run cannot step up. ✅ The global limits still apply on top                                                                                                                                                                                                |
+| A stolen session schedules a script or raises a limit                                   | ✅ Creating, renewing or resuming a grant or a rule, changing or removing a limit, and resetting the kill switch all need the vault password. A session alone can pause or delete a schedule or a rule, and press the kill switch                                                                                                                                                                                                                                                                                                              |
 | A scheduled script edited (or replaced) after it was granted                            | ✅ The grant is bound to the script's behavior hash: any change to its blocks, settings or wires pauses the schedule and ends the grant. Moving blocks or editing comments does not                                                                                                                                                                                                                                                                                                                                                            |
-| Missed or doubled scheduled runs (sleep, restart, a slow run)                           | ✅ After a pause the scheduler runs once for the latest due time and reports the rest as missed; a run still going counts the next one as missed. ✅ A restart pauses every schedule: its key is gone, so it needs the password again                                                                                                                                                                                                                                                                                                          |
+| Missed or doubled scheduled runs (sleep, restart, a slow run)                           | ✅ After a pause the scheduler runs once for the latest due time and reports the rest as missed; a run still going counts the next one as missed. ✅ A restart pauses every schedule and rule: their keys are gone, so they need the password again                                                                                                                                                                                                                                                                                            |
 | A Telegram bot token in logs or errors                                                  | ✅ It lives only in `.env`; it must look like a bot token, is sent only to api.telegram.org, and never appears in errors, logs or responses (tested)                                                                                                                                                                                                                                                                                                                                                                                           |
 
 ### Out of scope (not protected)
@@ -207,7 +207,7 @@ simulation shown in the dialog is repeated right before signing on Solana and on
 the chain changed meanwhile, nothing is signed. On EVM forks and testnets it is not: the transaction
 reverts and costs only its fee.
 
-### 3.6 Unattended signing: schedule grants (ADR-0019)
+### 3.6 Signing without asking: schedule grants and rules (ADR-0019, ADR-0028)
 
 A scheduled run has no one to confirm it, so it signs only within a **grant** approved in advance:
 
@@ -215,10 +215,11 @@ A scheduled run has no one to confirm it, so it signs only within a **grant** ap
   editor sends it, and the runner refuses if the saved one differs (M6 review R1). Granting again
   needs the script open. A grant covers **one script** (pinned by `behaviorHash`: its
   settings, variables, blocks with their config and literals, and wires; positions and comments
-  excluded), **one wallet** and **one network** (the fork or a testnet).
+  excluded), **one wallet** and **one network**. On mainnet it takes the mainnet password and one of
+  its wallets.
 - **Budgets per token**, per transaction and in total; the most a transaction can pay for gas counts
   toward the native total. The global spending limits apply on top, and anything above them is
-  refused.
+  refused. On mainnet, a budget above the limit per transaction is refused when the grant is made.
 - **Recipients**: the listed addresses and, if chosen, your own wallets. Swaps only through the
   verified Uniswap router, and only if allowed; approvals only to that router for at most the
   per-transaction budget. Any other call is refused. The calldata is decoded: a transfer's amount
@@ -228,10 +229,12 @@ A scheduled run has no one to confirm it, so it signs only within a **grant** ap
   the SOL total. A transfer's instructions are decoded like calldata. Jupiter's routes are not:
   a swap may contain only the instructions a swap needs, and is refused if the simulated balance
   changes take more from the wallet, or bring in less, than it declared.
-- **Expiry**: 24 hours by default, 7 days at most.
+- **Expiry**: 24 hours by default (12 on mainnet), 30 days at most. Hilo warns before it.
 - The wallet's key is decrypted once, when the grant is created, and held **in runner memory only**,
-  for that wallet. It is wiped when the grant ends: on expiry, revocation, pause or deletion of the
-  schedule, a change to the script, a manual lock of the vault, the kill switch, or a restart.
+  for that wallet. It is wiped on expiry, revocation, pause or deletion of the schedule, a change to
+  the script, a manual lock of the vault, the kill switch, or a restart. After a pause, a manual lock,
+  the kill switch or a restart, the vault password **resumes** the grant with the same expiry and what
+  is left of its budget: the database keeps what it spent, never the key.
 - The pipeline is the same (§3.5). At the confirm stage a scheduled run gets a one-use
   authorization of level `granted`, naming the grant, only if the grant allows the exact
   transaction; the budget is charged under the wallet's nonce lock. A step-up is never asked of a
@@ -241,10 +244,29 @@ A scheduled run has no one to confirm it, so it signs only within a **grant** ap
   takes a new baseline only from two equal reads. A schedule whose runs fail 3 times in a row
   pauses, with one message when it starts failing and one when it pauses.
 
+**Rules** (Settings → Auto-signing) let a run sign without the dialog, whoever started it:
+
+- Making, editing, renewing or resuming one takes the password of its vault. Pausing and deleting do
+  not. A rule belongs to one vault and never signs with the other's wallets.
+- A rule names networks, wallets, actions, tokens with amounts (per transaction, per 24 hours, in
+  total), recipients and scripts. The transaction is decoded, and **every** field has to match what its
+  bytes do; anything else gets the usual dialog, or a refusal in a scheduled run.
+- The order does not change: simulation first (a failed one is never signed), then the spending limits,
+  which still apply unless the rule was told to replace them, then the rule. It authorizes that one
+  transaction, once, and what it spends is counted before signing, under the wallet's nonce lock.
+- An unlimited approval, a limit, a rule, the kill switch and the recovery words are never covered.
+- It lasts 7 days at most, or 30 if it names one wallet, one network, its actions, and every amount of
+  each token.
+- **"Auto-approve everything"** is off until you turn it on, for one vault. On mainnet it suggests $100 in any
+  24 hours across all wallets and networks; you can change or remove that. With the cap, a transaction
+  whose value is unknown is not signed. Turning it off and on, renewing it or a restart do not reset
+  what it counted.
+- Keys are held like a grant's: in memory, only while the rule is active, wiped by the same events.
+
 ### 3.7 Kill switch
 
 The **Kill switch** button (or `POST /api/v1/kill-switch`, session only, so it is one click from any
-tab) stops every run at once, ends every grant, pauses the schedules, refuses new runs (409) and new
+tab) stops every run at once, pauses every rule and schedule and wipes their keys, refuses new runs (409) and new
 signatures, and sends a Telegram message if set up. It is persisted: it is still on after a
 restart. Only the vault password resets it (`POST /api/v1/kill-switch/reset`). Bytes already signed
 and journaled may still be re-sent (§3.5).
@@ -288,8 +310,7 @@ A mainnet transaction asks once, in the same dialog as on a testnet, with its ne
 - **A second simulation** right before signing: if the chain changed meanwhile, nothing is signed.
 - **A protected RPC**, if you set one, is the only place a transaction is sent to. On networks with a public
   mempool, the dialog says which of the two it uses.
-- **Off for now:** schedules (they arrive with auto-signing), and Create Token, Mint To, Revoke
-  Authority, Graduate Token and Bundle.
+- **Off for now:** Create Token, Mint To, Revoke Authority, Graduate Token and Bundle.
 
 How it was checked: the owner confirmed a first real transfer on Base mainnet. The whole path runs on a
 local fork of every mainnet in CI
