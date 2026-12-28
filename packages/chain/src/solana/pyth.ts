@@ -15,7 +15,9 @@ export const PYTH_PUSH_ORACLE_PROGRAM = "pythWSnswVUd12oZpeFP8e9CVaEqJg25g1Vtc2b
 
 /**
  * Feed IDs, from https://hermes.pyth.network/v2/price_feeds?query=<SYMBOL>&asset_type=crypto
- * (symbols "Crypto.SOL/USD" and so on, read on 2026-12-21).
+ * (symbols "Crypto.SOL/USD" and so on, read on 2026-12-21). Checked again on 2026-12-28 against
+ * https://docs.pyth.network/pro/price-feed-ids and https://docs.pyth.network/pro/sponsored-feeds, with
+ * the account of each, and read on mainnet (ADR-0028, "Price feeds").
  */
 export const PYTH_FEEDS = {
   SOL: "ef0d8b6fda2ceba41da15d4095d1da392a0d2f8ed0c6c7bc0f4cfac8c280b56d",

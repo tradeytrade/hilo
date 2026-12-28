@@ -21,14 +21,15 @@ const feed = (address: Address, heartbeat: number, description = "ETH / USD"): U
 });
 
 /**
- * Source: Chainlink's reference data directory, which https://docs.chain.link/data-feeds/price-feeds/addresses
- * shows, read 2026-12-28: `https://reference-data-directory.vercel.app/feeds-<file>.json`, with the
- * files mainnet, ethereum-mainnet-base-1, ethereum-mainnet-arbitrum-1, ethereum-mainnet-optimism-1,
- * matic-mainnet and bsc-mainnet (the entries named "eth-usd", "matic-usd" and "bnb-usd").
+ * Source: https://docs.chain.link/data-feeds/price-feeds/addresses (each network's Mainnet table), and the
+ * list that page is built from, `https://reference-data-directory.vercel.app/feeds-<file>.json`. Read
+ * 2026-12-28, and each contract asked the same day for its pair, decimals and price (ADR-0028, "Price
+ * feeds"). `mainnet-path.int.test.ts` asks again on a fork.
  */
 export const NATIVE_USD_FEEDS: Partial<Record<NetworkKey, UsdFeed>> = {
   ethereum: feed("0x5f4eC3Df9cbd43714FE2740f5E3616155c5b8419", 3_600),
-  base: feed("0x71041dddad3595F9CEd3DcCFBe3D1F4b0a16Bb70", 1_200),
+  // The "Standard Proxy": the docs also list an SVR one, whose updates may come a little later.
+  base: feed("0x50015f8b17fb2C290Dde41fDc246ed0dcEE93a8b", 1_200),
   arbitrum: feed("0x639Fe6ab55C921f74e7fac1ee960C0B6293ba612", 1_755),
   optimism: feed("0x13e3Ee699D1909E989722E753853AE30b17e08c5", 1_200),
   // Still named after the coin's old name; POL replaced MATIC one to one.
