@@ -125,6 +125,8 @@ export const policies = sqliteTable("policies", {
   definition: text("definition").notNull(),
   startedAt: integer("started_at").notNull(),
   expiresAt: integer("expires_at").notNull(),
+  /** How many warnings of its expiry were sent. */
+  warned: integer("warned").notNull().default(0),
 });
 
 /** What was signed under each policy: its caps count from here, so a restart resets nothing. */

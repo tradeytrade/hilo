@@ -210,6 +210,15 @@ export class SpendingLimits {
     return true;
   }
 
+  /**
+   * The most one transaction may move of a token without the password. "none" where it has no limit
+   * on purpose; undefined where it was never set, so it always takes the password.
+   */
+  perTx(network: LedgerNetwork, token: string): bigint | "none" | undefined {
+    const limit = this.limitFor(network, token);
+    return limit?.perTx ?? (this.#unlimited(network) ? "none" : undefined);
+  }
+
   /** What a wallet spent of a token in the rolling 24 hours the limits count. */
   spentToday(wallet: string, network: LedgerNetwork, token: string): bigint {
     return this.store.spentSince(wallet, network, token, this.now() - DAY_MS);

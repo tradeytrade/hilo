@@ -1,4 +1,4 @@
-import type { SolanaChainKey } from "@hilo/graph";
+import type { ChainInfo, SolanaChainKey } from "@hilo/graph";
 
 /**
  * What spending limits and the 24-hour ledger are kept per: an EVM chain ID, or a Solana network's
@@ -15,4 +15,9 @@ export function networkId(network: LedgerNetwork): string {
 /** A wallet address or token as the ledger stores it. */
 export function ledgerText(network: number | string, value: string): string {
   return typeof network === "number" || /^\d+$/.test(network) ? value.toLowerCase() : value;
+}
+
+/** What limits are kept per: the chain ID, or the key of a Solana network. */
+export function ledgerNetwork(chain: ChainInfo): LedgerNetwork {
+  return chain.family === "evm" ? chain.chainId : chain.key;
 }

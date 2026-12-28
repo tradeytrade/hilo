@@ -15,8 +15,8 @@ export type HubMessage =
       readonly type: "notice";
       readonly level: "info" | "warn";
       readonly message: string;
-      /** The network it is about: the console names it, and mainnet in red. */
-      readonly chain: string;
+      /** The network it is about, if one: the console names it, and mainnet in red. */
+      readonly chain?: string;
     }
   /** The kill switch was pressed or reset. */
   | { readonly type: "kill-switch"; readonly state: KillSwitchView }

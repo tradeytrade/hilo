@@ -35,6 +35,7 @@ import { Policies } from "./policies/policies";
 import { RuleGate } from "./policies/rule-gate";
 import { RuleService } from "./policies/rule-service";
 import { Rules } from "./policies/rules";
+import { PolicyNews } from "./policies/policy-news";
 import { walletsOfPolicy } from "./policies/policy-wallets";
 import { Grants } from "./schedules/grants";
 import { Scheduler } from "./schedules/scheduler";
@@ -299,7 +300,17 @@ export function createContext(
     grants,
     (key) => (findChain(key)?.family === "solana" ? solana : chains).writeProblem(key),
   );
+  /** For what nobody may be there to see: in the console, and on Telegram if it is set up. */
+  const announce = (message: string): void => {
+    hub.broadcast({ type: "notice", level: "warn", message });
+    if (notifier.configured) {
+      void notifier.send(`Hilo: ${message}`).catch(() => undefined);
+    }
+  };
   const scheduler = new Scheduler({
+    limits,
+    transactions: (runId) => store.list({ runId }),
+    announce,
     db,
     scripts,
     wallets,
@@ -328,9 +339,9 @@ export function createContext(
     unsettled: () =>
       store.unsettled().filter(({ chainKey }) => vaultOfChain(chainKey) !== "mainnet").length,
     schedules: {
-      count: () => scheduler.list().length,
+      count: () => scheduler.count("development"),
       removeAll: (reason) => {
-        scheduler.removeAll(reason);
+        scheduler.removeAll(reason, "development");
       },
     },
     endGrants: (reason) => {
@@ -345,6 +356,11 @@ export function createContext(
   });
   const emergency = new EmergencyStop(db, killSwitch, (state) => {
     hub.broadcast({ type: "kill-switch", state });
+  });
+  const policyNews = new PolicyNews({
+    policies,
+    scheduleName: (id) => scheduler.list().find(({ grantId }) => grantId === id)?.scriptName,
+    announce,
   });
   return {
     config,
@@ -372,11 +388,13 @@ export function createContext(
     policies,
     rules,
     ruleService,
+    policyNews,
     grants,
     scheduler,
     vaultReset,
     close: () => {
       scheduler.stop();
+      policyNews.stop();
       policies.stop();
       runs.killSwitch.trip("The runner is shutting down.");
       vaults.lock();

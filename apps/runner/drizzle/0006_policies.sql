@@ -6,7 +6,8 @@ CREATE TABLE `policies` (
 	`reason` text,
 	`definition` text NOT NULL,
 	`started_at` integer NOT NULL,
-	`expires_at` integer NOT NULL
+	`expires_at` integer NOT NULL,
+	`warned` integer DEFAULT 0 NOT NULL
 );
 --> statement-breakpoint
 CREATE TABLE `policy_spends` (

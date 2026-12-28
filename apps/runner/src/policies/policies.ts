@@ -23,11 +23,13 @@ interface PolicyBase {
   readonly state: "active" | "paused" | "expired";
   /** Why it is paused. */
   readonly reason: string | undefined;
+  /** How many warnings of its expiry were sent. */
+  readonly warned: number;
 }
 
 export type NewPolicy = Policy extends infer P
   ? P extends Policy
-    ? Omit<P, "state" | "reason">
+    ? Omit<P, "state" | "reason" | "warned">
     : never
   : never;
 
@@ -79,6 +81,7 @@ function fromJson(text: string): unknown {
 export class Policies {
   readonly #all = new Map<string, Policy>();
   readonly #spent = new Map<string, Entry[]>();
+  readonly #restarted: string[] = [];
   readonly #listeners = new Set<PolicyStop>();
   #stopped = false;
 
@@ -101,6 +104,7 @@ export class Policies {
       } as Policy;
       this.#all.set(row.id, policy);
       if (restarted) {
+        this.#restarted.push(row.id);
         this.#store(policy);
       }
     }
@@ -129,7 +133,7 @@ export class Policies {
     await this.vaults
       .of(policy.vault)
       .holdForGrants([{ id: policy.id, wallets: this.walletsOf(policy) }], password);
-    const active: Policy = { ...policy, state: "active", reason: undefined };
+    const active: Policy = { ...policy, state: "active", reason: undefined, warned: 0 };
     const row = {
       kind: policy.kind,
       vault: policy.vault,
@@ -138,6 +142,7 @@ export class Policies {
       definition: toJson(policy.definition),
       startedAt: policy.startedAt,
       expiresAt: policy.expiresAt,
+      warned: 0,
     };
     this.#all.set(policy.id, active);
     this.db
@@ -179,6 +184,19 @@ export class Policies {
     }
     for (const policy of ready) {
       this.#store({ ...policy, state: "active", reason: undefined });
+    }
+  }
+
+  /** Those that were active until this start of the runner. */
+  get restarted(): readonly string[] {
+    return this.#restarted;
+  }
+
+  /** Remembers that this many warnings of its expiry were sent, so none is sent twice. */
+  setWarned(id: string, warned: number): void {
+    const policy = this.#all.get(id);
+    if (policy !== undefined && !this.#stopped) {
+      this.#store({ ...policy, warned });
     }
   }
 
@@ -351,7 +369,7 @@ export class Policies {
     this.#all.set(policy.id, policy);
     this.db
       .update(policies)
-      .set({ state: policy.state, reason: policy.reason ?? null })
+      .set({ state: policy.state, reason: policy.reason ?? null, warned: policy.warned })
       .where(eq(policies.id, policy.id))
       .run();
     this.changed();

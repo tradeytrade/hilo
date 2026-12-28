@@ -17,7 +17,7 @@ import {
   type Address,
 } from "viem";
 import { z } from "zod";
-import { networkId, type LedgerNetwork } from "../../tx/ledger-network";
+import { ledgerNetwork, networkId } from "../../tx/ledger-network";
 import { isMainnet, type Limit } from "../../tx/limits";
 import { LIMIT_PRESETS } from "../../tx/mainnet-limits";
 import type { TxRow } from "../../tx/tx-store";
@@ -84,6 +84,7 @@ function view(ctx: RunnerContext, tx: TxRow): Record<string, unknown> {
         ? ctx.solana.explorerTx(tx.chainKey, tx.hash)
         : ctx.chains.explorerTx(tx.chainKey, tx.hash)) ?? null,
     createdAt: tx.createdAt,
+    rule: tx.summary.lines.find(([label]) => label === "Matched rule")?.[1] ?? null,
   };
 }
 
@@ -93,11 +94,6 @@ function networkOf(key: string): ChainInfo {
     throw new RequestError(400, "Choose a network.");
   }
   return chain;
-}
-
-/** What limits are kept per: the chain ID, or the key of a Solana network. */
-function ledgerOf(chain: ChainInfo): LedgerNetwork {
-  return chain.family === "evm" ? chain.chainId : chain.key;
 }
 
 /** The token a limit is for, as the chain describes it. */
@@ -254,7 +250,7 @@ export function transactionRoutes(app: FastifyInstance, ctx: RunnerContext): voi
   /** The limits of one network, in token units: the native coin first (default or set). */
   app.get<{ Querystring: { chain?: string } }>("/api/v1/limits", (request) => {
     const chain = networkOf(request.query.chain ?? "");
-    const ledger = ledgerOf(chain);
+    const ledger = ledgerNetwork(chain);
     const prefix = `${networkId(ledger)}:`;
     const set = Object.entries(limits.all()).filter(([key]) => key.startsWith(prefix));
     // Undefined with "No limits" on mainnet.
@@ -298,13 +294,13 @@ export function transactionRoutes(app: FastifyInstance, ctx: RunnerContext): voi
   app.put("/api/v1/limits", async (request) => {
     const body = LimitChange.parse(request.body);
     const chain = networkOf(body.chain);
-    if (body.passwordAbove !== undefined && !isMainnet(ledgerOf(chain))) {
+    if (body.passwordAbove !== undefined && !isMainnet(ledgerNetwork(chain))) {
       throw new RequestError(400, "Only mainnet limits have an amount that needs the password.");
     }
     await ctx.vaults.forChain(chain.key).verifyPassword(body.password);
     const token = await describeLimited(ctx, chain, body.token);
     try {
-      limits.set(ledgerOf(chain), body.token, {
+      limits.set(ledgerNetwork(chain), body.token, {
         perTx: parseUnits(body.perTx, token.decimals),
         perDay: parseUnits(body.perDay, token.decimals),
         ...(body.passwordAbove === undefined
@@ -332,7 +328,7 @@ export function transactionRoutes(app: FastifyInstance, ctx: RunnerContext): voi
     const body = LimitRemoval.parse(request.body);
     const chain = networkOf(body.chain);
     await ctx.vaults.forChain(chain.key).verifyPassword(body.password);
-    if (!limits.remove(ledgerOf(chain), body.token)) {
+    if (!limits.remove(ledgerNetwork(chain), body.token)) {
       throw new RequestError(404, "There is no limit set for that token on this network.");
     }
     return { ok: true };

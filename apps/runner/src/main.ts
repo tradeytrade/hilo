@@ -38,6 +38,7 @@ async function main(): Promise<void> {
 
   const address = await listen(app, config);
   context.scheduler.start();
+  context.policyNews.start();
   app.log.info({ address }, "Hilo runner listening (loopback only)");
   const [editor] = config.editorOrigins;
   // A one-time code, in the URL fragment, which browsers never send to a server (ADR-0018).

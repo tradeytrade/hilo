@@ -11,6 +11,7 @@ import type { OnchainActions } from "../runs/onchain";
 import type { Notifier } from "../notify/telegram";
 import type { RunManager } from "../runs/run-manager";
 import type { Policies } from "../policies/policies";
+import type { PolicyNews } from "../policies/policy-news";
 import type { RuleService } from "../policies/rule-service";
 import type { Rules } from "../policies/rules";
 import type { Grants } from "../schedules/grants";
@@ -55,6 +56,7 @@ export interface RunnerContext {
   readonly policies: Policies;
   readonly rules: Rules;
   readonly ruleService: RuleService;
+  readonly policyNews: PolicyNews;
   readonly grants: Grants;
   readonly scheduler: Scheduler;
   readonly vaultReset: VaultReset;

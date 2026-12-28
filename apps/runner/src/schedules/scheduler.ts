@@ -11,23 +11,29 @@ import {
   networkOfChain,
   SolanaAddressSchema,
   TokenRefSchema,
+  type ChainInfo,
   type EvmChainInfo,
   type Graph,
   type NetworkKey,
   type SolanaAddress,
   type SolanaChainInfo,
   type TokenRef,
+  type VaultKind,
   vaultOfNetwork,
 } from "@hilo/graph";
 import { CronSchedule, nodeRegistry } from "@hilo/nodes";
 import { randomUUID } from "node:crypto";
-import { getAddress, isAddress, parseUnits, type Address } from "viem";
+import { formatUnits, getAddress, isAddress, parseUnits, type Address } from "viem";
 import { z } from "zod";
 import type { HiloDatabase } from "../db/database";
 import type { ScriptStore } from "../db/script-store";
 import { getSetting, setSetting } from "../db/settings";
 import { RequestError } from "../http/errors";
 import type { Notifier } from "../notify/telegram";
+import { dateText } from "../policies/policy-news";
+import { ledgerNetwork } from "../tx/ledger-network";
+import type { SpendingLimits } from "../tx/limits";
+import type { TxRow } from "../tx/tx-store";
 import type { RunManager, RunnerMode } from "../runs/run-manager";
 import { evmWallets, solanaWallets, type WalletService } from "../wallets/wallet-service";
 import { evmToken } from "../runs/evm-values";
@@ -95,7 +101,7 @@ const Stored = z.object({
   triggerId: z.string(),
   cron: z.string(),
   timezone: z.string(),
-  mode: z.enum(["fork", "testnet"]),
+  mode: z.enum(["fork", "testnet", "mainnet"]),
   /** The script's network; with the mode it names the place. Missing in schedules from before M8. */
   network: z.enum(NETWORK_KEYS).optional(),
   /** What schedules kept before M8 instead: they ran on Base or on Solana. */
@@ -119,6 +125,8 @@ const Stored = z.object({
   fired: z.array(z.number()).default([]),
   /** Failed runs in a row. */
   failures: z.number().default(0),
+  /** The grant whose last run before its expiry was announced. */
+  lastRunTold: z.string().optional(),
 });
 type StoredSchedule = z.infer<typeof Stored>;
 
@@ -131,15 +139,12 @@ export interface ScheduleView extends StoredSchedule {
   readonly resumable: boolean;
 }
 
-const MODE_OF_NETWORK = { fork: "fork", testnet: "testnet" } as const;
-
 /** A saved script's trigger, read from its graph. */
 interface FoundTrigger {
   readonly graph: Graph;
   readonly cron: string;
   readonly timezone: string;
-  /** Never mainnet yet: its schedules arrive with auto-signing (ADR-0028 §B6). */
-  readonly mode: Exclude<RunnerMode, "mainnet">;
+  readonly mode: RunnerMode;
   readonly network: NetworkKey;
   readonly kind: "cron" | "balance";
   readonly watch: Watch | undefined;
@@ -184,6 +189,11 @@ export class Scheduler {
       readonly grants: Grants;
       readonly killSwitch: KillSwitch;
       readonly notifier: Notifier;
+      readonly limits: SpendingLimits;
+      /** The transactions of a run, for the message about a mainnet one. */
+      readonly transactions: (runId: string) => readonly TxRow[];
+      /** Says something in the console and on Telegram. */
+      readonly announce: (message: string) => void;
       /** The list changed (the editors reload it). */
       readonly publish: () => void;
       readonly now?: () => number;
@@ -193,7 +203,8 @@ export class Scheduler {
     // The keys of the grants do not survive a restart, so no schedule is active after one.
     for (const schedule of this.#schedules) {
       if (schedule.state === "active") {
-        this.#pause(schedule, "The runner restarted.");
+        // One message tells about all of them (`PolicyNews`).
+        this.#pause(schedule, "The runner restarted.", { tell: false });
       }
     }
     // A grant whose schedule was never saved (a crash in between) has nobody to use it.
@@ -481,14 +492,22 @@ export class Scheduler {
     this.#save();
   }
 
-  /** Deletes every schedule and ends its grant: for the development vault reset. */
-  removeAll(reason: string): void {
-    for (const schedule of this.#schedules) {
-      if (schedule.grantId !== undefined) {
-        this.o.grants.end(schedule.grantId, reason);
+  /** How many schedules sign with a vault. */
+  count(vault: VaultKind): number {
+    return this.#schedules.filter(({ mode }) => vaultOfNetwork(mode) === vault).length;
+  }
+
+  /** Deletes every schedule of a vault and ends its grant: for the development vault reset. */
+  removeAll(reason: string, vault: VaultKind): void {
+    const [gone, kept] = [true, false].map((of) =>
+      this.#schedules.filter(({ mode }) => (vaultOfNetwork(mode) === vault) === of),
+    ) as [StoredSchedule[], StoredSchedule[]];
+    this.#schedules = kept;
+    for (const { grantId } of gone) {
+      if (grantId !== undefined) {
+        this.o.grants.end(grantId, reason);
       }
     }
-    this.#schedules = [];
     this.#save();
   }
 
@@ -700,7 +719,40 @@ export class Scheduler {
     } else if (result.status === "succeeded") {
       schedule.failures = 0;
     }
+    if (schedule.mode === "mainnet") {
+      this.#tellSent(schedule, runId);
+    }
+    this.#tellLastRun(schedule);
     this.#save();
+  }
+
+  /** What a scheduled run sent on mainnet, since nobody was there to see it. */
+  #tellSent(schedule: StoredSchedule, runId: string): void {
+    const sent = this.o.transactions(runId);
+    if (sent.length > 0) {
+      const lines = sent.map(
+        ({ chainKey, summary, state }) =>
+          `${networkOfChain(chainKey)?.name ?? chainKey} · MAINNET · ${summary.title}: ${state}`,
+      );
+      this.#tell([`Hilo: "${schedule.scriptName}" ran on schedule.`, ...lines].join("\n"));
+    }
+  }
+
+  /** Once per grant: that the run that just ended was the last it covers. */
+  #tellLastRun(schedule: StoredSchedule): void {
+    const { grantId } = schedule;
+    const grant = grantId === undefined ? undefined : this.o.grants.get(grantId);
+    if (grant === undefined || schedule.kind !== "cron" || schedule.lastRunTold === grantId) {
+      return;
+    }
+    const [next] = new CronSchedule(schedule.cron, schedule.timezone).next(this.#now(), 1, 400);
+    if (next === undefined || next < grant.expiresAt) {
+      return;
+    }
+    schedule.lastRunTold = grantId;
+    this.o.announce(
+      `"${schedule.scriptName}" ran for the last time under this grant. It expires on ${dateText(grant.expiresAt)}, before the next run on ${dateText(next)}. Renew it to go on.`,
+    );
   }
 
   #miss(schedule: StoredSchedule, times: readonly number[]): void {
@@ -745,6 +797,9 @@ export class Scheduler {
       chain.family === "evm"
         ? await this.#evmScope(schedule, graph, chain)
         : await this.#solanaScope(schedule, graph, chain);
+    if (chain.network === "mainnet") {
+      this.#withinLimits(chain, scope);
+    }
     let grant;
     try {
       grant = await this.o.grants.create(scope, request.hours, password);
@@ -761,12 +816,36 @@ export class Scheduler {
     delete schedule.pausedReason;
   }
 
-  #walletId({ request }: StoredSchedule): string {
-    try {
-      return this.o.wallets.get(request.walletId).id;
-    } catch {
-      throw new RequestError(400, "Choose one of your wallets for the schedule.");
+  /** A budget above the network's limit would only fail at its first run: refused now, by name. */
+  #withinLimits(chain: ChainInfo, { budgets }: GrantScope): void {
+    for (const { token, symbol, decimals, perTx } of budgets) {
+      const most = this.o.limits.perTx(ledgerNetwork(chain), token);
+      if (most === undefined) {
+        throw new RequestError(
+          400,
+          `${symbol} has no spending limit on ${chain.name}. Set one in Limits first.`,
+        );
+      }
+      if (most !== "none" && perTx > most) {
+        throw new RequestError(
+          400,
+          `${formatUnits(perTx, decimals)} ${symbol} per transaction is above your limit on ${chain.name}, ${formatUnits(most, decimals)} ${symbol}. Choose less, or raise the limit.`,
+        );
+      }
     }
+  }
+
+  #walletId({ request, mode }: StoredSchedule): string {
+    const wallet = this.o.wallets
+      .inVault(vaultOfNetwork(mode))
+      .find(({ id }) => id === request.walletId);
+    if (wallet === undefined) {
+      throw new RequestError(
+        400,
+        `Choose one of your ${mode === "mainnet" ? "mainnet" : "test"} wallets for the schedule.`,
+      );
+    }
+    return wallet.id;
   }
 
   async #evmScope(
@@ -874,15 +953,17 @@ export class Scheduler {
     const chain = findChain(graph.settings.chainDefault);
     const version = chain?.network;
     const network = networkOfChain(graph.settings.chainDefault)?.key;
-    if (network === undefined || (version !== "fork" && version !== "testnet")) {
-      throw new RequestError(
-        400,
-        version === "mainnet"
-          ? "Schedules do not run on mainnet yet: they arrive with auto-signing. Run the script yourself."
-          : "Schedules run on the local fork or a testnet only.",
-      );
+    if (chain === undefined || network === undefined || version === undefined) {
+      throw new RequestError(400, "The script's network is unknown.");
     }
-    const mode = MODE_OF_NETWORK[version];
+    if (version === "mainnet") {
+      const family = chain.family === "evm" ? this.o.chains : this.o.solana;
+      const problem = family.writeProblem(chain.key);
+      if (problem !== undefined) {
+        throw new RequestError(400, problem);
+      }
+    }
+    const mode = version;
     if (node?.type === "trigger.onBalanceChange") {
       const watch = this.#watchOf(graph, node);
       return { graph, cron: "", timezone: "UTC", mode, network, kind: "balance", watch };
