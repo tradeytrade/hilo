@@ -21,17 +21,50 @@ export interface SolanaScriptWallet {
   readonly label: string;
 }
 
-/** A Surfpool cheatcode, e.g. `surfnet_setMint`. */
-export async function surfnet(rpcUrl: string, method: string, params: unknown[]): Promise<void> {
+/** A call to Surfpool: one of its cheatcodes, e.g. `surfnet_setMint`, or a normal one. */
+export async function surfnet(rpcUrl: string, method: string, params: unknown[]): Promise<unknown> {
   const response = await fetch(rpcUrl, {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
   });
-  const body = (await response.json()) as { error?: { message: string } };
+  const body = (await response.json()) as { error?: { message: string }; result?: unknown };
   if (body.error !== undefined) {
     throw new Error(`${method}: ${body.error.message}`);
   }
+  return body.result;
+}
+
+/**
+ * Copies the pools of the last swap from mainnet again. A fork keeps its first copy, while Jupiter
+ * quotes the live market: seconds later a route can name price ranges the old copy is not in
+ * ("InvalidTickArraySequence"). The wallet's own accounts stay as they are.
+ */
+export async function refreshPools(
+  rpcUrl: string,
+  runner: TestRunner,
+  owner: SolanaAddress,
+): Promise<void> {
+  const swap = runner.ctx.pipeline.store.list().find(({ purpose }) => purpose === "swap");
+  const options = { encoding: "jsonParsed", maxSupportedTransactionVersion: 0 };
+  const sent = (await surfnet(rpcUrl, "getTransaction", [swap?.hash, options])) as {
+    transaction: { message: { accountKeys: { pubkey: string; writable: boolean }[] } };
+  };
+  const keys = sent.transaction.message.accountKeys
+    .filter(({ pubkey, writable }) => writable && pubkey !== owner)
+    .map(({ pubkey }) => pubkey);
+  const { value } = (await surfnet(rpcUrl, "getMultipleAccounts", [
+    keys,
+    { encoding: "jsonParsed" },
+  ])) as { value: ({ data: { parsed?: { info?: { owner?: string } } } } | null)[] };
+  const pools = keys.filter((_, at) => {
+    const account = value[at];
+    return account !== null && account !== undefined && account.data.parsed?.info?.owner !== owner;
+  });
+  if (pools.length === 0) {
+    throw new Error("The last swap touched no pool.");
+  }
+  await Promise.all(pools.map((pool) => surfnet(rpcUrl, "surfnet_resetAccount", [pool])));
 }
 
 /** Puts a Token-2022 mint with 6 decimals on the chain that keeps `basisPoints` of transfers. */
