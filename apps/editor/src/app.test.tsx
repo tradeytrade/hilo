@@ -24,7 +24,7 @@ describe("editor shell", () => {
     localStorage.clear();
     sessionStorage.clear();
     clearConsole();
-    useUi.setState({ mode: "simulation", cheatsheet: false, quickAdd: undefined });
+    useUi.setState({ mode: "simulation", cheatsheet: false, settings: false, quickAdd: undefined });
     useRunner.setState({ connection: { state: "checking" }, keystore: undefined, wallets: [] });
     useDocStore.getState().load(emptyGraph());
   });
@@ -38,18 +38,21 @@ describe("editor shell", () => {
     expect(screen.getByRole("log")).toBeInTheDocument();
   });
 
-  it("starts in simulation mode and keeps mainnet locked by default", async () => {
+  it("starts in simulation mode, with mainnet off until Settings turns it on", async () => {
     render(<App connect={online(false)} />);
     const modes = screen.getByRole("radiogroup", { name: "Execution mode" });
     expect(within(modes).getByRole("radio", { name: /Simulation/ })).toBeChecked();
-    expect(within(modes).getByRole("radio", { name: /Mainnet/ })).toBeDisabled();
-    expect(await screen.findByText(/Runner online \(v0\.4\.0, mainnet locked\)/)).toBeVisible();
+    expect(await screen.findByText(/Runner online \(v0\.4\.0, mainnet off\)/)).toBeVisible();
+    await userEvent.setup().click(within(modes).getByRole("radio", { name: /Mainnet/ }));
+    expect(screen.getByRole("dialog", { name: "Settings" })).toBeVisible();
+    expect(useUi.getState().mode).toBe("simulation");
   });
 
-  it("unlocks mainnet only when the runner reports it enabled", async () => {
+  it("switches to mainnet once the runner has it on", async () => {
     render(<App connect={online(true)} />);
-    await screen.findByText(/mainnet unlocked/);
-    expect(screen.getByRole("radio", { name: /Mainnet/ })).toBeEnabled();
+    await screen.findByText(/mainnet on/);
+    await userEvent.setup().click(screen.getByRole("radio", { name: /Mainnet/ }));
+    expect(useUi.getState().mode).toBe("mainnet");
   });
 
   it("switches mode, logs it, and needs the runner outside simulation", async () => {

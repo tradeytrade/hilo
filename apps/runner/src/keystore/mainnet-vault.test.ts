@@ -4,7 +4,6 @@ import { join } from "node:path";
 import type { SolanaAddress } from "@hilo/graph";
 import { parseEther, type Address } from "viem";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { MAINNET_PHRASE } from "../http/routes/keystore";
 import { findSecrets, secretsOf } from "../security/secrets";
 import {
   startTestRunner,
@@ -13,14 +12,12 @@ import {
   type TestRunner,
 } from "../testing/runner";
 import type { Authorization } from "../tx/authorization";
-import { MAINNET_LOCKED_MESSAGE } from "../tx/mainnet-lock";
 import type { WriteIntent } from "../tx/pipeline";
 import { KitSolanaTxChain } from "../tx/solana-tx-chain";
 import { ViemTxChain } from "../tx/tx-chain";
 import type { WalletRow } from "../wallets/wallet-service";
 import { MAINNET_AUTO_LOCK_MS, VAULT_FILES, type KeystoreStatus } from "./keystore";
 
-const ON = { HILO_ENABLE_MAINNET: "true" };
 const MAIN = "/api/v1/keystore/mainnet";
 /** The checks under test come before the authorization is even looked at. */
 const NO_AUTHORIZATION = { level: "confirm" } as unknown as Authorization;
@@ -35,11 +32,10 @@ describe("the mainnet vault", () => {
 
   const wallet = async (label: string, vault: string, family = "evm"): Promise<WalletRow> =>
     (await runner.call("POST", "/api/v1/wallets", { label, vault, family })).json<WalletRow>();
-  const create = (password: string, confirm?: string) =>
-    runner.call("POST", `${MAIN}/create`, {
-      password,
-      ...(confirm === undefined ? {} : { confirm }),
-    });
+  const startOn = async (): Promise<void> => {
+    runner = await startTestRunner();
+    await runner.turnOnMainnet();
+  };
   const state = async (): Promise<string> =>
     (await runner.call("GET", MAIN)).json<KeystoreStatus>().state;
 
@@ -65,15 +61,42 @@ describe("the mainnet vault", () => {
     expect(refused.json<{ error: string }>().error).toMatch(/^Mainnet is off\./);
   });
 
-  it("is created only by typing the phrase, with a password of its own", async () => {
-    runner = await startTestRunner(ON);
+  it("is turned on and off in Settings, and turning it off locks its vault", async () => {
+    runner = await startTestRunner();
+    const told: string[] = [];
+    runner.ctx.hub.add({ send: (data) => told.push((JSON.parse(data) as { type: string }).type) });
+    const session = async () => (await runner.call("GET", "/api/v1/session")).json<object>();
+    const turn = (enabled: boolean) => runner.call("PUT", "/api/v1/mainnet", { enabled });
+    expect(await session()).toMatchObject({ mainnetEnabled: false, mainnetNoticeSeen: false });
+    await runner.setUpMainnetVault();
+    expect(await session()).toMatchObject({
+      mainnetEnabled: true,
+      mainnetNoticeSeen: true,
+      mainnetKeystore: { state: "unlocked" },
+    });
+    expect(told).toContain("mainnet");
+    const running = vi.spyOn(runner.ctx.runs, "activeIn").mockReturnValue(1);
+    expect((await turn(false)).statusCode).toBe(409);
+    running.mockRestore();
+    expect((await turn(false)).json()).toEqual({
+      mainnetEnabled: false,
+      mainnetNoticeSeen: true,
+      mainnetKeystore: null,
+      mainnetLimits: "careful",
+    });
+    // On again, also after a restart: it is still locked.
+    await turn(true);
+    const { dir } = runner;
+    expect(await state()).toBe("locked");
+    await runner.close({ keep: true });
+    runner = await startTestRunner({}, {}, dir);
+    expect(await session()).toMatchObject({ mainnetEnabled: true });
+  });
+
+  it("has words and a password of its own", async () => {
+    await startOn();
     const words = await runner.setUpVault();
-    for (const typed of [undefined, "", "create vault"]) {
-      const answer = await create(TEST_MAINNET_PASSWORD, typed);
-      expect(answer.statusCode).toBe(400);
-      expect(answer.json()).toEqual({ error: `Type "${MAINNET_PHRASE}" to confirm.` });
-    }
-    const same = await create(TEST_PASSWORD, MAINNET_PHRASE);
+    const same = await runner.call("POST", `${MAIN}/create`, { password: TEST_PASSWORD });
     expect(same.statusCode).toBe(409);
     expect(same.json<{ error: string }>().error).toContain("opens your development vault");
     expect(await state()).toBe("none");
@@ -103,7 +126,7 @@ describe("the mainnet vault", () => {
   });
 
   it("does not let a new development vault take the mainnet password", async () => {
-    runner = await startTestRunner(ON);
+    await startOn();
     await runner.setUpMainnetVault();
     const same = await runner.call("POST", "/api/v1/keystore/create", {
       password: TEST_MAINNET_PASSWORD,
@@ -113,7 +136,7 @@ describe("the mainnet vault", () => {
   });
 
   it("refuses the other vault's file under its name, renamed or edited", async () => {
-    runner = await startTestRunner(ON);
+    await startOn();
     await runner.setUpVault();
     const development = join(runner.dir, VAULT_FILES.development);
     const mainnet = join(runner.dir, VAULT_FILES.mainnet);
@@ -135,7 +158,7 @@ describe("the mainnet vault", () => {
   });
 
   it("restores from its own words, never from the development ones", async () => {
-    runner = await startTestRunner(ON);
+    await startOn();
     const words = await runner.setUpVault();
     await wallet("Dev", "development");
     const mainnetWords = await runner.setUpMainnetVault();
@@ -143,16 +166,11 @@ describe("the mainnet vault", () => {
     await runner.call("POST", "/api/v1/keystore/lock");
     renameSync(join(runner.dir, VAULT_FILES.mainnet), join(runner.dir, "aside.json"));
 
-    const restore = (these: string[], confirm = MAINNET_PHRASE) =>
-      runner.call("POST", `${MAIN}/restore`, {
-        words: these,
-        password: TEST_MAINNET_PASSWORD,
-        confirm,
-      });
+    const restore = (these: string[]) =>
+      runner.call("POST", `${MAIN}/restore`, { words: these, password: TEST_MAINNET_PASSWORD });
     const wrong = await restore(words);
     expect(wrong.statusCode).toBe(409);
     expect(wrong.json<{ error: string }>().error).toContain("the words of your other vault");
-    expect((await restore(mainnetWords, "yes")).statusCode).toBe(400);
     expect(await state()).toBe("none");
     expect((await restore(mainnetWords)).statusCode).toBe(200);
     expect(await state()).toBe("unlocked");
@@ -160,7 +178,7 @@ describe("the mainnet vault", () => {
   });
 
   it("numbers its wallets on its own, and hides them while mainnet is off", async () => {
-    runner = await startTestRunner(ON);
+    await startOn();
     await runner.setUpVault();
     await runner.setUpMainnetVault();
     const dev = await wallet("Dev", "development");
@@ -172,6 +190,8 @@ describe("the mainnet vault", () => {
       ["mainnet", 0],
     ]);
     expect(real.address).not.toBe(dev.address);
+    // Off and restarted: nothing of it shows.
+    await runner.call("PUT", "/api/v1/mainnet", { enabled: false });
     const { dir } = runner;
     await runner.close({ keep: true });
 
@@ -186,7 +206,7 @@ describe("the mainnet vault", () => {
   });
 
   it("locks with the development vault by hand, and on its own after 5 minutes", async () => {
-    runner = await startTestRunner(ON);
+    await startOn();
     await runner.setUpVault();
     await runner.setUpMainnetVault();
     await runner.call("POST", "/api/v1/keystore/lock");
@@ -205,7 +225,7 @@ describe("the mainnet vault", () => {
   });
 
   it("keeps the kill switch on until the mainnet password, once there is a mainnet vault", async () => {
-    runner = await startTestRunner(ON);
+    await startOn();
     await runner.setUpVault();
     await runner.setUpMainnetVault();
     await runner.call("POST", "/api/v1/kill-switch", {});
@@ -228,7 +248,7 @@ describe("the mainnet vault", () => {
       maxPriorityFeePerGas: 1n,
     });
     const evm = async (): Promise<{ dev: WalletRow; real: WalletRow }> => {
-      runner = await startTestRunner(ON);
+      await startOn();
       await runner.setUpVault();
       await runner.setUpMainnetVault();
       return { dev: await wallet("Dev", "development"), real: await wallet("Real", "mainnet") };
@@ -267,29 +287,25 @@ describe("the mainnet vault", () => {
       ).toThrow("the mainnet vault does not sign for this network");
     });
 
-    it("nothing signs or is sent on mainnet until the review unlocks it", async () => {
+    it("signs on mainnet only what was approved, and never for an unknown network", async () => {
       const { real } = await evm();
       const { mainnet } = runner.ctx.vaults;
+      const owner = real.address as Address;
+      expect(() => mainnet?.signTransaction(0, owner, NO_AUTHORIZATION, transaction(8453))).toThrow(
+        /approv|authoriz/i,
+      );
       expect(() =>
-        mainnet?.signTransaction(0, real.address as Address, NO_AUTHORIZATION, transaction(8453)),
-      ).toThrow(MAINNET_LOCKED_MESSAGE);
-      expect(() =>
-        mainnet?.signSolanaTransaction(
-          0,
-          real.address as SolanaAddress,
-          "solana",
-          NO_AUTHORIZATION,
-          new Uint8Array(),
-        ),
-      ).toThrow(MAINNET_LOCKED_MESSAGE);
-      // Bytes signed by anyone else do not leave through Hilo either. No client is ever made.
+        mainnet?.signTransaction(0, owner, NO_AUTHORIZATION, transaction(999_999)),
+      ).toThrow();
       const reached = vi.fn();
       const network = new Proxy({}, { get: () => reached });
       const viem = new ViemTxChain(network as never);
       const kit = new KitSolanaTxChain(network as never);
-      await expect(viem.broadcast("base", "0x00")).rejects.toThrow(MAINNET_LOCKED_MESSAGE);
-      await expect(kit.broadcast("solana", "AA==")).rejects.toThrow(MAINNET_LOCKED_MESSAGE);
-      await expect(kit.sendBundle("solana", ["AA=="])).rejects.toThrow(MAINNET_LOCKED_MESSAGE);
+      await expect(viem.broadcast("nowhere", "0x00")).rejects.toThrow(/does not know this network/);
+      await expect(kit.broadcast("nowhere", "AA==")).rejects.toThrow(/does not know this network/);
+      await expect(kit.sendBundle("nowhere", ["AA=="])).rejects.toThrow(
+        /does not know this network/,
+      );
       expect(reached).not.toHaveBeenCalled();
     });
 

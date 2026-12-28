@@ -1,7 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { RequestError } from "../http/errors";
 import type { Vaults } from "../keystore/vaults";
-import { ALLOW_WORD, networkWord } from "./mainnet-rules";
 import { issueAuthorization, type Authorization, type AuthorizationLevel } from "./authorization";
 
 /** What an editor shows in the confirmation dialog. */
@@ -16,10 +15,6 @@ export interface ConfirmationView {
   readonly stepUp: string | undefined;
   /** The network it is for, by key. Undefined for a plain question. */
   readonly chain: string | undefined;
-  /** Mainnet: the word to type, unless this tab already typed one for an earlier send. */
-  readonly typeNetwork: string | undefined;
-  /** Mainnet: why "allow" must be typed too (slippage above Hilo's maximum). */
-  readonly typeAllow: string | undefined;
   readonly createdAt: number;
 }
 
@@ -31,13 +26,6 @@ export interface Decision {
   readonly approve: boolean;
   readonly digest?: string | undefined;
   readonly password?: string | undefined;
-  /** What was typed for `typeNetwork` and `typeAllow`. */
-  readonly network?: string | undefined;
-  readonly allow?: string | undefined;
-}
-
-function typed(answer: string | undefined, word: string): boolean {
-  return answer?.trim().toLowerCase() === word;
 }
 
 interface Pending {
@@ -52,8 +40,6 @@ interface Pending {
  */
 export class ConfirmationBroker {
   readonly #pending = new Map<string, Pending>();
-  /** Sessions that typed a network's name for a mainnet send. A restart forgets them. */
-  readonly #typedNetwork = new Set<string>();
 
   constructor(
     private readonly vaults: Vaults,
@@ -71,7 +57,6 @@ export class ConfirmationBroker {
     readonly digest: string;
     readonly stepUp: string | undefined;
     readonly nonce?: number;
-    readonly typeAllow?: string | undefined;
     readonly signal?: AbortSignal | undefined;
   }): Promise<Authorization | undefined> {
     const level: AuthorizationLevel = request.stepUp === undefined ? "confirm" : "step-up";
@@ -90,7 +75,6 @@ export class ConfirmationBroker {
     readonly lines: readonly (readonly [string, string])[];
     readonly digests: readonly string[];
     readonly stepUp: string | undefined;
-    readonly typeAllow?: string | undefined;
     readonly signal?: AbortSignal | undefined;
   }): Promise<Authorization[] | undefined> {
     const level: AuthorizationLevel = request.stepUp === undefined ? "confirm" : "step-up";
@@ -128,16 +112,8 @@ export class ConfirmationBroker {
     return [...this.#pending.values()].map((pending) => pending.view);
   }
 
-  /** Whether this tab already typed a network's name for a mainnet send. */
-  hasTypedNetwork(session: string | undefined): boolean {
-    return session !== undefined && this.#typedNetwork.has(session);
-  }
-
-  /**
-   * The user's answer, from one tab's session. A wrong digest, word or password is refused and the
-   * question stays open.
-   */
-  async decide(id: string, decision: Decision, session?: string): Promise<void> {
+  /** The user's answer. A wrong digest or password is refused and the question stays open. */
+  async decide(id: string, decision: Decision): Promise<void> {
     const pending = this.#pending.get(id);
     if (pending === undefined) {
       throw new RequestError(404, "This confirmation was already answered or has ended.");
@@ -153,20 +129,6 @@ export class ConfirmationBroker {
         "What you approved is not what is waiting for approval. Close the dialog and look again.",
       );
     }
-    const { typeNetwork, typeAllow } = pending.view;
-    if (
-      typeNetwork !== undefined &&
-      !this.hasTypedNetwork(session) &&
-      !typed(decision.network, typeNetwork)
-    ) {
-      throw new RequestError(
-        400,
-        `This is real money. Type "${typeNetwork}" to approve this tab's first mainnet transaction.`,
-      );
-    }
-    if (typeAllow !== undefined && !typed(decision.allow, ALLOW_WORD)) {
-      throw new RequestError(400, `Type "${ALLOW_WORD}" to approve this. ${typeAllow}`);
-    }
     if (pending.level === "step-up") {
       if (decision.password === undefined || decision.password === "") {
         throw new RequestError(401, "Enter your vault password to approve this.");
@@ -181,9 +143,6 @@ export class ConfirmationBroker {
         throw new RequestError(404, "This confirmation was already answered or has ended.");
       }
     }
-    if (typeNetwork !== undefined && session !== undefined) {
-      this.#typedNetwork.add(session);
-    }
     this.#close(id, "approved");
     pending.settle(true);
   }
@@ -195,7 +154,6 @@ export class ConfirmationBroker {
       readonly title: string;
       readonly lines: readonly (readonly [string, string])[];
       readonly stepUp: string | undefined;
-      readonly typeAllow?: string | undefined;
     },
     digest: string,
     level: AuthorizationLevel,
@@ -212,8 +170,6 @@ export class ConfirmationBroker {
       digest,
       stepUp: request.stepUp,
       chain: request.chain,
-      typeNetwork: networkWord(request.chain),
-      typeAllow: request.typeAllow,
       createdAt: this.now(),
     };
     return new Promise((resolve) => {

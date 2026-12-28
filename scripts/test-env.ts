@@ -3,7 +3,7 @@ import { parseEnv } from "node:util";
 
 /**
  * Settings the integration tests may take from `.env`. Only these: `.env` also holds things tests
- * must never pick up (a Telegram token, HILO_ENABLE_MAINNET).
+ * must never pick up (a Telegram token, the data folder).
  */
 export const TEST_ENV_NAMES = ["SOLANA_MAINNET_RPC_URL"] as const;
 

@@ -1,8 +1,6 @@
 import { useState, type ReactElement } from "react";
 import { vaultOf } from "../../runner/runner-store";
 import type { VaultKind } from "@hilo/graph";
-import { MAINNET_PHRASE, phraseTyped } from "./mainnet-phrase";
-import { MainnetPhrase } from "./mainnet-phrase-field";
 import { PasswordForm } from "./password-form";
 
 const WORD_COUNT = 24;
@@ -27,17 +25,16 @@ export function RestoreVault({
   readonly onCancel: () => void;
 }): ReactElement {
   const mainnet = kind === "mainnet";
-  const [phrase, setPhrase] = useState("");
   const [text, setText] = useState("");
   const words = wordsOf(text);
   return (
     <PasswordForm
       confirm
-      canSubmit={words.length === WORD_COUNT && (!mainnet || phraseTyped(phrase))}
+      canSubmit={words.length === WORD_COUNT}
       submitLabel="Restore vault"
       onSubmit={async (password) => {
         // On failure the words stay, so one wrong word can be fixed; on success they go.
-        await vaultOf(kind).restore(words, password, mainnet ? MAINNET_PHRASE : undefined);
+        await vaultOf(kind).restore(words, password);
         setText("");
       }}
     >
@@ -64,7 +61,6 @@ export function RestoreVault({
       <p className="text-xs text-muted" aria-live="polite">
         {String(words.length)} of {String(WORD_COUNT)} words
       </p>
-      {mainnet && <MainnetPhrase value={phrase} onChange={setPhrase} />}
       <button
         type="button"
         className="text-xs text-muted underline hover:text-ink"

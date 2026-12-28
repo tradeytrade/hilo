@@ -23,8 +23,7 @@ async function createVault(page: Page, password: string, submit: string): Promis
   await expect(inspector.getByLabel("New wallet label")).toBeVisible();
 }
 
-// Its runner has mainnet on, and RPC addresses where nothing listens: nothing here can reach a real
-// chain, and sending is locked in the code as well.
+// Its runner has RPC addresses where nothing listens: nothing here can reach a real chain.
 test("mainnet: its own vault, marked everywhere, and nothing is sent", async ({ page }) => {
   test.setTimeout(120_000);
   const editor = new EditorPage(page);
@@ -42,17 +41,26 @@ test("mainnet: its own vault, marked everywhere, and nothing is sent", async ({ 
   await expect(inspector.getByRole("list", { name: "Wallets" })).toContainText("0x");
   await expect(band).toHaveCount(0);
 
-  // Mainnet: opting in needs a phrase, and a password of its own.
-  await inspector.getByRole("radio", { name: "Mainnet" }).click();
+  // Mainnet: turned on in Settings, with one notice.
+  await expect(inspector.getByRole("radio", { name: "Mainnet" })).toHaveCount(0);
+  await page.getByRole("radio", { name: "Mainnet" }).click();
+  const settings = page.getByRole("dialog", { name: "Settings" });
+  await settings.getByRole("switch", { name: "Mainnet" }).click();
+  await expect(settings).toContainText("Mainnet moves real money");
+  await shot("00-settings");
+  await settings.getByRole("button", { name: "Turn on mainnet" }).click();
+  await expect(settings).toContainText("Need an RPC");
+  await settings.getByRole("button", { name: "Create your mainnet vault" }).click();
+
+  // Its vault has a password of its own, and limits to choose.
   await expect(inspector).toContainText("Create your mainnet vault");
   const create = inspector.getByRole("button", { name: "Create mainnet vault" });
   await inspector.getByLabel("Password", { exact: true }).fill(VAULT_PASSWORD);
   await inspector.getByLabel("Repeat the password").fill(VAULT_PASSWORD);
-  await expect(create).toBeDisabled();
-  await inspector.getByLabel(/to confirm$/).fill("create mainnet vault");
   await create.click();
   await expect(inspector.getByRole("alert")).toContainText("opens your development vault");
   await shot("01-create-vault");
+  await inspector.getByRole("radio", { name: "Normal" }).check();
   await createVault(page, MAINNET_PASSWORD, "Create mainnet vault");
   await expect(band).toContainText("MAINNET · real money");
   await expect(band).toContainText("The mainnet vault is unlocked");
@@ -65,7 +73,7 @@ test("mainnet: its own vault, marked everywhere, and nothing is sent", async ({ 
   await expect(inspector.getByRole("list", { name: "Wallets" }).getByRole("listitem")).toHaveCount(
     2,
   );
-  await expect(inspector.getByLabel("ETH limit")).toContainText("0.01 per transaction");
+  await expect(inspector.getByLabel("ETH limit")).toContainText("0.1 per transaction");
   await shot("02-wallets");
 
   // Mainnet mode: a network without its own RPC says so and cannot be chosen.
@@ -103,33 +111,32 @@ test("mainnet: its own vault, marked everywhere, and nothing is sent", async ({ 
   await transfer.getByRole("textbox", { name: "Amount" }).fill("0.001");
   await transfer.getByRole("textbox", { name: "Amount" }).press("Enter");
 
-  // The run starts, says where it is on every line, and stops at the lock: nothing is signed.
+  // The run starts, says where it is on every line, and stops: its RPC leads nowhere.
   await page.getByRole("button", { name: "Run on Base mainnet" }).click();
   await expect(editor.console).toContainText("[Base · MAINNET]");
-  await expect(editor.console).toContainText(/locked/i);
+  await expect(editor.console).toContainText(/Cannot reach the RPC for Base/);
   await inspector.getByRole("tab", { name: "History" }).click();
   await expect(inspector.getByRole("list", { name: "Runs" })).toContainText("Base · MAINNET");
   await expect(inspector.getByRole("region", { name: "Transactions" })).toHaveCount(0);
-  await shot("04-run-refused");
+  await shot("04-run-failed");
 
-  // The dialog, with a made-up question: the lock means no real one can be asked yet.
+  // The dialog, with a made-up question: no transaction gets that far without a chain.
   await page.route("**/api/v1/confirmations", (route) =>
     route.fulfill({
       json: {
         confirmations: [
           {
             id: "made-up",
-            title: "Swap 0.005 ETH for USDC",
+            title: "Swap 0.5 ETH for USDC",
             lines: [
               ["Network", "Base"],
               ["From", "Real (0x1111111111111111111111111111111111111111)"],
-              ["You get at least", "7.1 USDC"],
+              ["You get at least", "710 USDC"],
               ["Network fee (at most)", "0.00001 ETH"],
             ],
             digest: "00",
             chain: "base",
-            typeNetwork: "base",
-            stepUp: "0.005 ETH is above 0.002 ETH.",
+            stepUp: "0.5 ETH is above your limit per transaction.",
             createdAt: 0,
           },
         ],
@@ -137,11 +144,19 @@ test("mainnet: its own vault, marked everywhere, and nothing is sent", async ({ 
     }),
   );
   await page.reload();
-  const dialog = page.getByRole("dialog", { name: "Mainnet: Swap 0.005 ETH for USDC" });
+  const dialog = page.getByRole("dialog", { name: "Swap 0.5 ETH for USDC" });
   await expect(dialog).toContainText("Base · MAINNET");
-  await dialog.getByLabel("Mainnet vault password").fill("not sent anywhere");
   await expect(dialog.getByRole("button", { name: "Approve and send" })).toBeDisabled();
-  await dialog.getByLabel(/Type “base”/).fill("base");
+  await dialog.getByLabel("Mainnet vault password").fill("not sent anywhere");
   await expect(dialog.getByRole("button", { name: "Approve and send" })).toBeEnabled();
   await shot("05-dialog");
+
+  // Turning mainnet off locks its vault and leaves Mainnet mode.
+  await page.unroute("**/api/v1/confirmations");
+  await page.reload();
+  await page.getByRole("button", { name: "Settings" }).click();
+  await settings.getByRole("switch", { name: "Mainnet" }).click();
+  await page.keyboard.press("Escape");
+  await expect(band).toHaveCount(0);
+  await expect(inspector.getByRole("radio", { name: "Mainnet" })).toHaveCount(0);
 });

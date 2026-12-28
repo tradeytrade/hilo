@@ -11,7 +11,7 @@ import {
 // Ports differ from `pnpm dev` (5173/4317) so E2E runs never touch a running dev session.
 const EDITOR_PORT = 5183;
 const PRODUCTION_PORT = 5184; // performance is measured on the production build
-const MAINNET_PORT = 5185; // the production build, on the runner with mainnet on
+const MAINNET_PORT = 5185; // the production build, on the runner whose test turns mainnet on
 /** Nothing listens there. */
 const NOWHERE = "http://127.0.0.1:1";
 const CHAIN_PORT = 8555; // a plain local chain; the forks of `pnpm fork` use 8545 to 8549
@@ -99,7 +99,6 @@ export default defineConfig({
       url: `http://127.0.0.1:${String(RUNNER_PORT)}/api/v1/health`,
       env: {
         HILO_RUNNER_PORT: String(RUNNER_PORT),
-        HILO_ENABLE_MAINNET: "false",
         HILO_DATA_DIR: dataDir,
         HILO_LINK_FILE: linkFile(),
         HILO_FORK_RPC_URL: `http://127.0.0.1:${String(CHAIN_PORT)}`,
@@ -119,7 +118,6 @@ export default defineConfig({
       url: `http://127.0.0.1:${String(MAINNET_RUNNER_PORT)}/api/v1/health`,
       env: {
         HILO_RUNNER_PORT: String(MAINNET_RUNNER_PORT),
-        HILO_ENABLE_MAINNET: "true",
         HILO_DATA_DIR: mainnetDataDir(),
         HILO_LINK_FILE: join(mainnetDataDir(), "open-link.txt"),
         HILO_FORK_RPC_URL: `http://127.0.0.1:${String(CHAIN_PORT)}`,

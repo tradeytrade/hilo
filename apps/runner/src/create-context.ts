@@ -17,6 +17,7 @@ import {
   type KnownWallet,
 } from "./keystore/keystore";
 import { Vaults } from "./keystore/vaults";
+import { MainnetSwitch } from "./mainnet/mainnet-switch";
 import { MIGRATIONS_DIR } from "./paths";
 import { OnchainActions } from "./runs/onchain";
 import { SolanaActions } from "./runs/solana-onchain";
@@ -74,6 +75,7 @@ export function createContext(
   const dir = ensureDataDir(config.dataDir);
   const db = openDatabase(dir, MIGRATIONS_DIR);
   const hub = new EventHub();
+  const mainnet = new MainnetSwitch(db);
   // Set once the wallet service exists; each keystore checks every vault it opens against it.
   let savedWallets: (kind: VaultKind) => readonly KnownWallet[] = () => [];
   const keystore: Keystore = new Keystore({
@@ -92,33 +94,29 @@ export function createContext(
     },
     ...keystoreOptions,
   });
-  // Only with HILO_ENABLE_MAINNET=true: otherwise the mainnet vault's file is never even read.
-  const mainnetKeystore: Keystore | undefined = config.mainnetEnabled
-    ? new Keystore({
-        dir,
-        backupFlag: backupFlag(db, "mainnet"),
-        autoLockMs: Math.min(config.autoLockMinutes * 60_000, MAINNET_AUTO_LOCK_MS),
-        knownWallets: () => savedWallets("mainnet"),
-        otherWallets: () => savedWallets("development"),
-        opensOther: (password) => keystore.opensWith(password),
-        onLock: () => {
-          if (mainnetKeystore !== undefined) {
-            hub.broadcast({ type: "keystore", status: mainnetKeystore.status() });
-          }
-        },
-        ...keystoreOptions,
-        kind: "mainnet",
-      })
-    : undefined;
-  const vaults: Vaults = new Vaults(keystore, mainnetKeystore);
+  // `vaults` hands it out only while mainnet is on.
+  const mainnetKeystore: Keystore = new Keystore({
+    dir,
+    backupFlag: backupFlag(db, "mainnet"),
+    autoLockMs: Math.min(config.autoLockMinutes * 60_000, MAINNET_AUTO_LOCK_MS),
+    knownWallets: () => savedWallets("mainnet"),
+    otherWallets: () => savedWallets("development"),
+    opensOther: (password) => keystore.opensWith(password),
+    onLock: () => {
+      hub.broadcast({ type: "keystore", status: mainnetKeystore.status() });
+    },
+    ...keystoreOptions,
+    kind: "mainnet",
+  });
+  const vaults: Vaults = new Vaults(keystore, mainnetKeystore, mainnet.isOn);
   const grants = new Grants(keystore);
   const scripts = new ScriptStore(db);
   const wallets = new WalletService(db, vaults, () => {
     hub.broadcast({ type: "wallets" });
   });
   savedWallets = (kind) => wallets.everyWallet(kind);
-  const chains = new ChainClients(env);
-  const solana = new SolanaClients(env);
+  const chains = new ChainClients(env, mainnet.isOn);
+  const solana = new SolanaClients(env, mainnet.isOn);
   const store = new TxStore(db);
   const limits = new SpendingLimits(db, store);
   const broker = new ConfirmationBroker(vaults, (message) => {
@@ -135,9 +133,6 @@ export function createContext(
   killSwitch.onTrip(() => {
     grants.endAll(`The kill switch is on: ${killSwitch.reason ?? "pressed"}.`);
   });
-  const networks = config.mainnetEnabled
-    ? (["fork", "testnet", "mainnet"] as const)
-    : (["fork", "testnet"] as const);
   const pipeline = new TxPipeline({
     vaults,
     store,
@@ -149,7 +144,7 @@ export function createContext(
     ),
     chain,
     killSwitch,
-    networks,
+    mainnetIsOn: mainnet.isOn,
     writeProblem: (key) => chains.writeProblem(key),
     grants,
     wallets: (id) => {
@@ -171,7 +166,7 @@ export function createContext(
     broker,
     chain: txOptions.solanaChain ?? new KitSolanaTxChain(solana),
     killSwitch,
-    networks,
+    mainnetIsOn: mainnet.isOn,
     writeProblem: (key) => solana.writeProblem(key),
     grants,
     ...(txOptions.pollMs === undefined ? {} : { pollMs: txOptions.pollMs }),
@@ -257,7 +252,7 @@ export function createContext(
     killSwitch,
     grants,
     {
-      enabled: config.mainnetEnabled,
+      enabled: mainnet.isOn,
       problem: (key) => (findChain(key)?.family === "solana" ? solana : chains).writeProblem(key),
     },
   );
@@ -314,6 +309,7 @@ export function createContext(
     db,
     keystore,
     vaults,
+    mainnet,
     wallets,
     scripts,
     chains,

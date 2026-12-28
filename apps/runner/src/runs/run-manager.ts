@@ -23,7 +23,7 @@ export type RunnerMode = (typeof RUNNER_MODES)[number];
 
 /** Whether mainnet runs may start, and what a mainnet still needs in `.env`. */
 export interface MainnetAccess {
-  readonly enabled: boolean;
+  readonly enabled: () => boolean;
   readonly problem: (chainKey: string) => string | undefined;
 }
 
@@ -51,7 +51,10 @@ export class RunManager {
     /** Shared with the pre-flight pipeline, which checks it before signing. */
     readonly killSwitch: KillSwitch = new KillSwitch(),
     private readonly grants?: GrantBinding,
-    private readonly mainnet: MainnetAccess = { enabled: false, problem: () => undefined },
+    private readonly mainnet: MainnetAccess = {
+      enabled: () => false,
+      problem: () => undefined,
+    },
   ) {}
 
   /** Whether a run is still going. */
@@ -87,7 +90,7 @@ export class RunManager {
       );
     }
     const chain = findChain(graph.settings.chainDefault);
-    if (mode === "mainnet" && !this.mainnet.enabled) {
+    if (mode === "mainnet" && !this.mainnet.enabled()) {
       throw new RequestError(400, MAINNET_OFF);
     }
     if (chain?.network !== mode) {
@@ -122,7 +125,7 @@ export class RunManager {
       registry: nodeRegistry,
       triggerId,
       mode: mode satisfies ExecutionMode,
-      mainnetEnabled: this.mainnet.enabled,
+      mainnetEnabled: this.mainnet.enabled(),
       host: this.host(mode),
       journal: new SqliteJournal(this.db, {
         id: graph.id,

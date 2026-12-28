@@ -1,7 +1,7 @@
 import { EXECUTION_MODES, type ExecutionMode } from "@hilo/engine";
 import { Button } from "@hilo/ui";
 import { clsx } from "clsx";
-import { FlaskConical, Lock, Play, Redo2, Save, Square, Undo2 } from "lucide-react";
+import { FlaskConical, Lock, Play, Redo2, Save, Settings, Square, Undo2 } from "lucide-react";
 import { ToggleGroup } from "radix-ui";
 import type { ReactElement } from "react";
 import { TextField } from "../canvas/values/text-field";
@@ -16,7 +16,7 @@ import { useRunner } from "../runner/runner-store";
 import { useUi } from "../ui-store";
 import { KillSwitch } from "./kill-switch";
 import { Logo } from "./logo";
-import { MAINNET_LOCKED_HINT, MODE_INFO, networkProblem } from "./modes";
+import { MAINNET_OFF_HINT, MODE_INFO, networkProblem } from "./modes";
 import { ScriptMenu } from "./script-menu";
 
 export interface TopBarProps {
@@ -132,7 +132,10 @@ export function TopBar({ mainnetEnabled, onRun, onStop }: TopBarProps): ReactEle
         onValueChange={(value) => {
           // Radix sends "" when the active item is clicked again; keep the current mode.
           if (isExecutionMode(value)) {
-            useUi.setState({ mode: value });
+            // Off, Mainnet opens the place to turn it on.
+            useUi.setState(
+              value === "mainnet" && !mainnetEnabled ? { settings: true } : { mode: value },
+            );
           }
         }}
         aria-label="Execution mode"
@@ -145,12 +148,10 @@ export function TopBar({ mainnetEnabled, onRun, onStop }: TopBarProps): ReactEle
             <ToggleGroup.Item
               key={m}
               value={m}
-              disabled={locked}
-              title={locked ? MAINNET_LOCKED_HINT : `${info.label} mode`}
+              title={locked ? MAINNET_OFF_HINT : `${info.label} mode`}
               className={clsx(
                 "flex items-center gap-1.5 rounded-[5px] px-2 py-1 text-muted whitespace-nowrap transition-colors",
                 "hover:text-ink data-[state=on]:bg-line data-[state=on]:text-ink",
-                "disabled:cursor-not-allowed disabled:hover:text-muted",
                 m === "mainnet" &&
                   "data-[state=on]:bg-mainnet data-[state=on]:font-semibold data-[state=on]:text-on-fill",
               )}
@@ -158,7 +159,7 @@ export function TopBar({ mainnetEnabled, onRun, onStop }: TopBarProps): ReactEle
               <span className={clsx("size-2 rounded-full", info.dot)} aria-hidden="true" />
               {/* A narrow window keeps the colored dots; the name stays for screen readers. */}
               <span className="max-[1000px]:sr-only">{info.label}</span>
-              {locked && <Lock className="size-3" aria-label="locked" />}
+              {locked && <Lock className="size-3" aria-label="off" />}
             </ToggleGroup.Item>
           );
         })}
@@ -174,7 +175,7 @@ export function TopBar({ mainnetEnabled, onRun, onStop }: TopBarProps): ReactEle
         className={clsx(
           "text-xs whitespace-nowrap",
           // A small window has no room for good news, but always shows a failure.
-          saveState === "failed" ? "text-danger" : "text-muted max-[1400px]:sr-only",
+          saveState === "failed" ? "text-danger" : "text-muted max-[1500px]:sr-only",
         )}
       >
         {SAVE_TEXT[saveState]}
@@ -182,7 +183,7 @@ export function TopBar({ mainnetEnabled, onRun, onStop }: TopBarProps): ReactEle
       </span>
       <Button title="Save (Ctrl+S)" onClick={() => void saveNow()}>
         <Save className="size-3.5" aria-hidden="true" />
-        <span className="max-[1350px]:sr-only">Save</span>
+        <span className="max-[1400px]:sr-only">Save</span>
       </Button>
       <Button
         variant="primary"
@@ -202,7 +203,7 @@ export function TopBar({ mainnetEnabled, onRun, onStop }: TopBarProps): ReactEle
           <span className="max-[1000px]:sr-only">{place.action}</span>
         ) : (
           <span>
-            Run<span className="max-[1200px]:sr-only">{place.action.slice("Run".length)}</span>
+            Run<span className="max-[1300px]:sr-only">{place.action.slice("Run".length)}</span>
           </span>
         )}
       </Button>
@@ -212,9 +213,20 @@ export function TopBar({ mainnetEnabled, onRun, onStop }: TopBarProps): ReactEle
         onClick={onStop}
       >
         <Square className="size-3.5" aria-hidden="true" />
-        <span className="max-[1350px]:sr-only">Stop</span>
+        <span className="max-[1400px]:sr-only">Stop</span>
       </Button>
       <KillSwitch />
+      <Button
+        variant="ghost"
+        className="px-2"
+        aria-label="Settings"
+        title="Settings"
+        onClick={() => {
+          useUi.setState({ settings: true });
+        }}
+      >
+        <Settings className="size-3.5" aria-hidden="true" />
+      </Button>
     </header>
   );
 }

@@ -12,7 +12,6 @@ import { loggableError } from "../http/errors";
 import { createLogger } from "../http/logging";
 import { buildServer, listen } from "../http/server";
 import { VAULT_FILES } from "../keystore/keystore";
-import { MAINNET_PHRASE } from "../http/routes/keystore";
 import { findSecrets, secretsOf, type Secret } from "./secrets";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -164,8 +163,6 @@ describe("no key material leaks", () => {
     const config = loadConfig({
       HILO_DATA_DIR: dir,
       HILO_RUNNER_PORT: "0",
-      // On, so the mainnet vault's routes exist. No mainnet is reached: every RPC below is fake.
-      HILO_ENABLE_MAINNET: "true",
     });
     const fake = await failingRpc();
     rpc = fake.server;
@@ -462,9 +459,11 @@ describe("no key material leaks", () => {
     });
     // Track 2, part B: the mainnet vault, with words and a password of its own.
     const vault = "/api/v1/keystore/mainnet";
-    const other24 = { password: MAINNET_PASSWORD, confirm: MAINNET_PHRASE };
+    const other24 = { password: MAINNET_PASSWORD, limits: "normal" };
     await call("GET", vault);
-    await call("POST", `${vault}/create`, { body: { password: MAINNET_PASSWORD } });
+    // No mainnet is reached once it is on: every RPC here is fake.
+    await call("PUT", "/api/v1/mainnet", { body: { enabled: true } });
+    await call("POST", `${vault}/create`, { body: { ...other24, limits: PASSWORD } });
     await call("POST", `${vault}/create`, { body: { ...other24, password: PASSWORD } });
     const real = await call("POST", `${vault}/create`, { body: other24 });
     allowed.push(exchanges.at(-1)?.body ?? "");
@@ -487,6 +486,9 @@ describe("no key material leaks", () => {
     const cap = { chain: "base", token: "native", perTx: "0.01", perDay: "0.02" };
     await call("PUT", "/api/v1/limits", { body: { ...cap, password: PASSWORD } });
     await call("PUT", "/api/v1/limits", { body: { ...cap, password: MAINNET_PASSWORD } });
+    for (const password of [PASSWORD, MAINNET_PASSWORD]) {
+      await call("PUT", "/api/v1/limits/preset", { body: { preset: "none", password } });
+    }
     await call("POST", "/api/v1/keystore/lock");
     await call("POST", `${vault}/unlock`, { body: { password: PASSWORD } });
     await call("POST", `${vault}/unlock`, { body: { password: MAINNET_PASSWORD } });

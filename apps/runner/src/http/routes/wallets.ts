@@ -139,11 +139,11 @@ export function walletRoutes(app: FastifyInstance, ctx: RunnerContext): void {
   /**
    * Networks the runner can reach. `addressUrl` is an explorer link with a slot for the address;
    * `faucetUrl` is where a testnet gives coins away; `needs` is why a mainnet cannot be used yet.
-   * Mainnets are listed only with HILO_ENABLE_MAINNET=true.
+   * Mainnets are listed only while mainnet is on.
    */
   app.get("/api/v1/chains", () => ({
     chains: KNOWN_CHAINS.flatMap((chain) => {
-      if (vaultOfNetwork(chain.network) === "mainnet" && !ctx.config.mainnetEnabled) {
+      if (vaultOfNetwork(chain.network) === "mainnet" && !ctx.mainnet.isOn()) {
         return [];
       }
       const base = {

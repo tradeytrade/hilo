@@ -71,9 +71,9 @@ describe("confirmations", () => {
       const id = b.list()[0]?.id ?? "";
       expect(b.list()[0]?.chain).toBe(chain);
       await expect(
-        b.decide(id, { approve: true, digest: DIGEST, password: wrong, network: chain }),
+        b.decide(id, { approve: true, digest: DIGEST, password: wrong }),
       ).rejects.toMatchObject({ status: 401 });
-      await b.decide(id, { approve: true, digest: DIGEST, password: right, network: chain });
+      await b.decide(id, { approve: true, digest: DIGEST, password: right });
       expect((await waiting)?.level).toBe("step-up");
     }
   });

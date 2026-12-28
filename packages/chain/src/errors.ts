@@ -37,6 +37,11 @@ export function isRateLimited(error: unknown): boolean {
   );
 }
 
+/** The call needs more gas than the node allows for one: a pool too thin for the amount, say. */
+export function ranOutOfGas(error: unknown): boolean {
+  return error instanceof BaseError && /out of gas|gas required exceeds/i.test(detailsOf(error));
+}
+
 /** The revert reason inside a viem error, without anything that could quote the RPC URL. */
 export function revertReason(error: unknown): string | undefined {
   if (!(error instanceof BaseError) || FORK_READ_FAILED.test(detailsOf(error))) {
@@ -47,8 +52,16 @@ export function revertReason(error: unknown): string | undefined {
     if (reason !== undefined || !(inner instanceof BaseError)) {
       return false;
     }
-    const named = inner as BaseError & { reason?: string; data?: { errorName?: string } };
+    const named = inner as BaseError & {
+      reason?: string;
+      raw?: string;
+      data?: { errorName?: string };
+    };
     if (inner.name === "ContractFunctionRevertedError") {
+      // viem gives any "internal error" of the RPC this name. A real one says so, or has its data.
+      if (named.raw === undefined && !/revert/i.test(named.reason ?? "")) {
+        return false;
+      }
       reason = named.reason ?? named.data?.errorName ?? "no reason given";
     } else if (
       inner.name === "ExecutionRevertedError" ||

@@ -21,7 +21,7 @@ import {
   vaultOf,
   type VaultActions,
 } from "../runner/runner-store";
-import type { KeystoreStatus } from "../runner/types";
+import type { KeystoreStatus, LimitPreset } from "../runner/types";
 import { useGuardVault } from "../runner/vault-names";
 import { claimSession, codeFromText } from "../runner/session";
 import { showNotice, useUi } from "../ui-store";
@@ -32,8 +32,7 @@ import { RestoreVault } from "./wallets/restore-vault";
 import { WalletList } from "./wallets/wallet-list";
 import { Approvals } from "./wallets/approvals";
 import { SpendingLimits } from "./wallets/spending-limits";
-import { MAINNET_PHRASE, phraseTyped } from "./wallets/mainnet-phrase";
-import { MainnetPhrase } from "./wallets/mainnet-phrase-field";
+import { LimitPresetChoice } from "./wallets/limit-presets";
 import { VaultResetDialog } from "./wallets/vault-reset-dialog";
 
 /** "Disconnect this tab", and ending every other tab's session with the vault password. */
@@ -180,7 +179,7 @@ interface VaultProps {
 
 function CreateVault({ kind, onWords }: VaultProps): ReactElement {
   const mainnet = kind === "mainnet";
-  const [phrase, setPhrase] = useState("");
+  const [limits, setLimits] = useState<LimitPreset>("careful");
   const [restoring, setRestoring] = useState(false);
   if (restoring) {
     return (
@@ -197,10 +196,9 @@ function CreateVault({ kind, onWords }: VaultProps): ReactElement {
       <PasswordForm
         confirm
         submitLabel={mainnet ? "Create mainnet vault" : "Create vault"}
-        canSubmit={!mainnet || phraseTyped(phrase)}
         onSubmit={async (password) => {
           const vault = vaultOf(kind);
-          onWords(await vault.create(password, mainnet ? MAINNET_PHRASE : undefined), vault);
+          onWords(await vault.create(password, mainnet ? limits : undefined), vault);
         }}
       >
         {mainnet ? (
@@ -211,7 +209,7 @@ function CreateVault({ kind, onWords }: VaultProps): ReactElement {
               stays encrypted on this machine, and only its 24 words can restore it. Choose a
               password you use nowhere else, not even for the development vault.
             </p>
-            <MainnetPhrase value={phrase} onChange={setPhrase} />
+            <LimitPresetChoice value={limits} onChange={setLimits} />
           </>
         ) : (
           <>
@@ -314,7 +312,7 @@ function RunnerWallets({ onWords }: { onWords: ShowWords }): ReactElement {
   if (connection.state !== "connected" || keystore === undefined) {
     return <></>;
   }
-  // Without HILO_ENABLE_MAINNET=true there is one vault, and nothing to switch.
+  // While mainnet is off there is one vault, and nothing to switch.
   if (mainnetKeystore === undefined) {
     return (
       <VaultSection key="development" kind="development" keystore={keystore} onWords={onWords} />

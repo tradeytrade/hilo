@@ -74,6 +74,8 @@ const BuildResponse = z.object({
   outputMint: AddressText,
   inAmount: RawAmount,
   outAmount: RawAmount,
+  /** The least the swap may give, which its instruction enforces. */
+  otherAmountThreshold: RawAmount.nullish(),
   routePlan: z.array(z.object({ swapInfo: z.object({ label: z.string().max(60).optional() }) })),
   setupInstructions: z.array(ApiInstruction),
   swapInstruction: ApiInstruction,
@@ -277,6 +279,16 @@ export class JupiterClient {
       throw new ChainError("Jupiter's answer does not match the swap Hilo asked for. Try again.");
     }
     const { data } = parsed;
+    const least = (BigInt(data.outAmount) * BigInt(10_000 - slippageBps)) / 10_000n;
+    if (
+      data.otherAmountThreshold !== null &&
+      data.otherAmountThreshold !== undefined &&
+      BigInt(data.otherAmountThreshold) < least
+    ) {
+      throw new ChainError(
+        "Jupiter's swap allows more slippage than Hilo asked for, so it was not used. Try again.",
+      );
+    }
     const labels = data.routePlan.map(({ swapInfo }) => swapInfo.label ?? "unnamed pool");
     const instructions = [
       ...data.setupInstructions,

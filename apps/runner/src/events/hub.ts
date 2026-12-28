@@ -1,4 +1,5 @@
 import type { RunEvent } from "@hilo/engine";
+import type { MainnetView } from "../http/routes/mainnet";
 import type { KeystoreStatus } from "../keystore/keystore";
 import type { KillSwitchView } from "../safety/emergency-stop";
 import type { ConfirmationMessage } from "../tx/confirmations";
@@ -19,6 +20,8 @@ export type HubMessage =
     }
   /** The kill switch was pressed or reset. */
   | { readonly type: "kill-switch"; readonly state: KillSwitchView }
+  /** Mainnet was turned on or off. */
+  | ({ readonly type: "mainnet" } & MainnetView)
   /** The schedules changed (the editor reloads them). */
   | { readonly type: "schedules" }
   /** A wallet was created or renamed, perhaps by a run. */

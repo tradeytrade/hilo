@@ -6,7 +6,7 @@ import {
   type Blockhash,
   type Signature,
 } from "@solana/kit";
-import { assertMaySendOn } from "./mainnet-lock";
+import { assertKnownNetwork } from "./known-network";
 
 export interface RecentBlockhash {
   readonly blockhash: Blockhash;
@@ -214,7 +214,7 @@ export class KitSolanaTxChain implements SolanaTxChain {
   }
 
   async broadcast(chainKey: string, wire: string): Promise<void> {
-    assertMaySendOn(chainKey);
+    assertKnownNetwork(chainKey);
     const rpc = await this.clients.sender(chainKey);
     try {
       // Already simulated, and the pipeline re-sends on its own: no preflight, no node retries.
@@ -291,7 +291,7 @@ export class KitSolanaTxChain implements SolanaTxChain {
   }
 
   async sendBundle(chainKey: string, wires: readonly string[]): Promise<void> {
-    assertMaySendOn(chainKey);
+    assertKnownNetwork(chainKey);
     const { error } = await this.clients.bundleCall(chainKey, "sendBundle", [
       wires,
       { encoding: "base64" },

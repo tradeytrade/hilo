@@ -40,7 +40,8 @@ import type { Grants } from "../schedules/grants";
 import type { Authorization } from "./authorization";
 import type { ConfirmationBroker } from "./confirmations";
 import { KeyedQueue } from "./keyed-queue";
-import { networkRefusal, slippageWarning, type MainnetGate } from "./mainnet-rules";
+import { networkRefusal, type MainnetGate } from "./mainnet-rules";
+import { Patience } from "./patience";
 import type { SpendingLimits } from "./limits";
 import {
   PreflightError,
@@ -92,8 +93,6 @@ export interface SolanaWriteIntent {
   readonly lookupTables?: AddressesByLookupTableAddress;
   /** An account this transaction creates, whose key the keystore holds (see `sendCreating`). */
   readonly newAccount?: SolanaAddress;
-  /** For a swap: how far below the quote it may end. High ones are asked about on mainnet. */
-  readonly slippagePct?: number;
   /** What leaves the wallet, by mint or `native`. The simulation must not show more. */
   readonly spends: readonly Spend[];
   /** The most SOL it may deposit to open accounts, in lamports. Counted as a SOL spend. */
@@ -386,7 +385,6 @@ export class SolanaPipeline {
             ],
             digest: prepared.digest,
             stepUp,
-            typeAllow: slippageWarning(intent.chainKey, intent.slippagePct),
             signal: origin.signal,
           })
         : await this.#granted(prepared, grantId, stepUp);
@@ -472,9 +470,6 @@ export class SolanaPipeline {
         ],
         digests: ready.map(({ prepared }) => prepared.digest),
         stepUp: stepUps.find((each) => each !== undefined),
-        typeAllow: ready
-          .map(({ prepared: { intent } }) => slippageWarning(chainKey, intent.slippagePct))
-          .find((each) => each !== undefined),
         signal,
       });
       if (approved === undefined) {
@@ -875,9 +870,19 @@ export class SolanaPipeline {
     this.#trace("receipt");
     let missing = 0;
     let sentAt = Date.now();
+    const patience = new Patience();
     for (;;) {
-      const height = await chain.finalizedHeight(chainKey);
-      const statuses = await Promise.all(txs.map(({ hash }) => chain.status(chainKey, hash)));
+      let height: bigint;
+      let statuses: (SolanaStatus | undefined)[];
+      try {
+        height = await chain.finalizedHeight(chainKey);
+        statuses = await Promise.all(txs.map(({ hash }) => chain.status(chainKey, hash)));
+        patience.answered();
+      } catch (error) {
+        patience.failed(error);
+        await sleep(this.#o.pollMs ?? 1_000, origin.signal);
+        continue;
+      }
       const there = statuses.filter((status) => status !== undefined);
       const settled = there.filter(({ commitment }) => commitment !== "processed");
       if (settled.length === count && settled.every(({ failure }) => failure === undefined)) {
@@ -1150,14 +1155,29 @@ export class SolanaPipeline {
     const wanted = origin.confirmations > 1 ? "finalized" : "confirmed";
     let missing = 0;
     let sentAt = 0;
+    const patience = new Patience();
     for (;;) {
       const tx = solanaTx(store.require(id));
       if (tx.state === "cancelled") {
         throw this.#cancelled(tx, origin);
       }
       // The height first: a transaction that lands between the two looks is still found.
-      const height = await chain.finalizedHeight(tx.chainKey);
-      const status = await chain.status(tx.chainKey, tx.hash);
+      let height: bigint;
+      let status: SolanaStatus | undefined;
+      let changes: WalletChanges | undefined;
+      try {
+        height = await chain.finalizedHeight(tx.chainKey);
+        status = await chain.status(tx.chainKey, tx.hash);
+        const done = status?.commitment === "finalized" || status?.commitment === wanted;
+        if (done && status?.failure === undefined) {
+          changes = await chain.changes(tx.chainKey, tx.hash, tx.from);
+        }
+        patience.answered();
+      } catch (error) {
+        patience.failed(error);
+        await sleep(this.#o.pollMs ?? 1_000, origin.signal);
+        continue;
+      }
       if (status !== undefined) {
         missing = 0;
         if (status.failure !== undefined && status.commitment !== "processed") {
@@ -1166,13 +1186,10 @@ export class SolanaPipeline {
           origin.report?.failed(tx, reason);
           throw new PreflightError("receipt", "node-failed", reason);
         }
-        if (status.commitment === "finalized" || status.commitment === wanted) {
-          const changes = await chain.changes(tx.chainKey, tx.hash, tx.from);
-          if (changes !== undefined) {
-            this.#setState(id, "confirmed");
-            origin.report?.confirmed(tx);
-            return { tx: solanaTx(store.require(id)), changes };
-          }
+        if (changes !== undefined) {
+          this.#setState(id, "confirmed");
+          origin.report?.confirmed(tx);
+          return { tx: solanaTx(store.require(id)), changes };
         }
       } else if (height > BigInt(tx.fields.lastValidBlockHeight)) {
         // Finalized past its last block. Public RPCs balance requests over nodes that lag each

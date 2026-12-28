@@ -4,6 +4,7 @@ import {
   findChain,
   formatUnits,
   networkOfChain,
+  vaultOfChain,
   type ChainFamily,
   type VaultKind,
   type ChainKey,
@@ -11,6 +12,7 @@ import {
   type NetworkKey,
 } from "@hilo/graph";
 import { create } from "zustand";
+import { homeChain } from "../networks/script-network";
 import { forgetRunnerRuns, log } from "../run/run-store";
 import { RunnerRequestError, runnerFetch } from "./client";
 import {
@@ -27,6 +29,8 @@ import type {
   HubMessage,
   KeystoreStatus,
   KillSwitchView,
+  LimitPreset,
+  MainnetView,
   RunnerChain,
   ResetBalance,
   ResetPreview,
@@ -49,10 +53,9 @@ interface RunnerState {
   readonly keystore: KeystoreStatus | undefined;
   /** The mainnet vault; undefined while mainnet is off. */
   readonly mainnetKeystore: KeystoreStatus | undefined;
-  /** Mainnet transactions are locked in this version's code, whatever the settings say. */
-  readonly mainnetSendingLocked: boolean;
-  /** This tab typed a network's name for a mainnet send before. A runner restart asks again. */
-  readonly mainnetConfirmed: boolean;
+  /** Mainnet was turned on before: its notice is shown the first time only. */
+  readonly mainnetNoticeSeen: boolean;
+  readonly mainnetLimits: LimitPreset;
   readonly wallets: readonly RunnerWallet[];
   /** Wallets removed from Hilo, newest removal first (ADR-0025). */
   readonly archivedWallets: readonly ArchivedWallet[];
@@ -79,8 +82,8 @@ export const useRunner = create<RunnerState>(() => ({
   connection: { state: "checking" },
   keystore: undefined,
   mainnetKeystore: undefined,
-  mainnetSendingLocked: true,
-  mainnetConfirmed: false,
+  mainnetNoticeSeen: false,
+  mainnetLimits: "careful",
   wallets: [],
   archivedWallets: [],
   walletsKnown: false,
@@ -138,6 +141,43 @@ function setKeystore(status: KeystoreStatus): void {
   if (before?.state === "unlocked" && status.state === "locked") {
     log({ tone: "info", text: `The ${mainnet ? "mainnet " : ""}vault is locked.` });
   }
+}
+
+/** Mainnet was turned on or off, or its limits changed, here or in another tab. */
+function applyMainnet(view: MainnetView): void {
+  const { connection, balanceChain } = useRunner.getState();
+  useRunner.setState({
+    mainnetKeystore: view.mainnetKeystore ?? undefined,
+    mainnetNoticeSeen: view.mainnetNoticeSeen,
+    mainnetLimits: view.mainnetLimits,
+  });
+  if (connection.state !== "connected" || connection.mainnetEnabled === view.mainnetEnabled) {
+    return;
+  }
+  useRunner.setState({ connection: { ...connection, mainnetEnabled: view.mainnetEnabled } });
+  log({ tone: "info", text: `Mainnet is ${view.mainnetEnabled ? "on" : "off"}.` });
+  if (!view.mainnetEnabled && vaultOfChain(balanceChain) === "mainnet") {
+    setBalanceChain(homeChain(networkOfChain(balanceChain)?.key ?? "base"));
+  }
+  void Promise.all([refreshWallets(), refreshChains()]).catch(() => undefined);
+}
+
+/** Turns mainnet on or off in the runner. Turning it off locks its vault. */
+export async function setMainnet(enabled: boolean): Promise<void> {
+  applyMainnet(
+    await runnerFetch<MainnetView>("/api/v1/mainnet", { method: "PUT", body: { enabled } }),
+  );
+}
+
+/** Chooses mainnet's limits as a whole. The runner checks the mainnet vault's password. */
+export async function setMainnetLimits(preset: LimitPreset, password: string): Promise<void> {
+  await proveRunner();
+  applyMainnet(
+    await runnerFetch<MainnetView>("/api/v1/limits/preset", {
+      method: "PUT",
+      body: { preset, password },
+    }),
+  );
 }
 
 /** Where something happened, for the console line about it. Nothing for an unknown network. */
@@ -206,6 +246,9 @@ async function openEvents(mine: number): Promise<void> {
         } else {
           log({ tone: "info", text: "Kill switch reset: runs and signing are allowed again." });
         }
+        break;
+      case "mainnet":
+        applyMainnet(message);
         break;
       case "run":
         runListeners.forEach((listener) => {
@@ -353,8 +396,8 @@ export async function connectRunner(): Promise<Connection> {
     useRunner.setState({
       killSwitch: session.killSwitch,
       mainnetKeystore: session.mainnetKeystore ?? undefined,
-      mainnetSendingLocked: session.mainnetSendingLocked,
-      mainnetConfirmed: session.mainnetConfirmed,
+      mainnetNoticeSeen: session.mainnetNoticeSeen,
+      mainnetLimits: session.mainnetLimits,
     });
     const connection = set({
       state: "connected",
@@ -566,9 +609,9 @@ const VAULT_PATHS: Readonly<Record<VaultKind, string>> = {
 export interface VaultActions {
   readonly kind: VaultKind;
   /** Rebuilds a lost vault file from its words. The runner checks them against the saved wallets. */
-  readonly restore: (words: readonly string[], password: string, confirm?: string) => Promise<void>;
-  /** Creates the vault and returns its words. `confirm`: the typed phrase mainnet asks for. */
-  readonly create: (password: string, confirm?: string) => Promise<string[]>;
+  readonly restore: (words: readonly string[], password: string) => Promise<void>;
+  /** Creates the vault and returns its words. `limits`: mainnet's, chosen with its vault. */
+  readonly create: (password: string, limits?: LimitPreset) => Promise<string[]>;
   readonly unlock: (password: string) => Promise<void>;
   readonly reveal: (password: string) => Promise<string[]>;
   readonly verify: (answers: Record<string, string>) => Promise<void>;
@@ -591,11 +634,11 @@ function vaultActions(kind: VaultKind): VaultActions {
   };
   return {
     kind,
-    restore: async (words, password, confirm) => {
-      setKeystore(await post<KeystoreStatus>("restore", { words, password, confirm }));
+    restore: async (words, password) => {
+      setKeystore(await post<KeystoreStatus>("restore", { words, password }));
     },
-    create: async (password, confirm) =>
-      shown(await post<ShownWords>("create", { password, confirm })),
+    create: async (password, limits) =>
+      shown(await post<ShownWords>("create", { password, limits })),
     unlock: async (password) => {
       setKeystore(await post<KeystoreStatus>("unlock", { password }));
     },
@@ -611,7 +654,7 @@ export async function lockVaults(): Promise<void> {
   setKeystore(await runnerFetch<KeystoreStatus>("/api/v1/keystore/lock", { method: "POST" }));
 }
 
-/** The mainnet vault. Its routes exist only with HILO_ENABLE_MAINNET=true (ADR-0028). */
+/** The mainnet vault. The runner answers for it only while mainnet is on (ADR-0028). */
 export const mainnetVault = vaultActions("mainnet");
 
 /** The development vault, the only one that can be reset. */

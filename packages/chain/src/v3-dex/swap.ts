@@ -1,5 +1,5 @@
 import { encodeFunctionData, getAddress, type Address, type Hex, type PublicClient } from "viem";
-import { ChainError, revertReason } from "../errors";
+import { ChainError, ranOutOfGas, revertReason } from "../errors";
 import { quoterV2Abi, swapRouter02Abi } from "./abis";
 import { contractsOf, type V3Deployment } from "./deployments";
 
@@ -28,8 +28,8 @@ export function poolToken(token: SwapToken, deployment: V3Deployment): Address {
 
 /**
  * Asks QuoterV2 for every fee tier and keeps the best. A tier without a pool (or without
- * liquidity) reverts and is skipped. A request that fails is not "no pool": it is thrown, unless
- * another tier answered.
+ * liquidity) reverts and is skipped. A request that fails is not "no pool": it is thrown, because
+ * the best pool could be the one that did not answer, and the minimum received comes from this quote.
  */
 export async function bestQuote(
   client: PublicClient,
@@ -58,22 +58,22 @@ export async function bestQuote(
         });
         return { fee, amountOut: result[0] };
       } catch (error) {
-        if (revertReason(error) === undefined) {
+        if (revertReason(error) === undefined && !ranOutOfGas(error)) {
           failed = error instanceof Error ? error : new Error(String(error));
         }
         return undefined;
       }
     }),
   );
+  if (failed !== undefined) {
+    throw failed;
+  }
   const best = quotes
     .filter((quote): quote is Quote => quote !== undefined && quote.amountOut > 0n)
     .reduce<Quote | undefined>(
       (top, quote) => (top === undefined || quote.amountOut > top.amountOut ? quote : top),
       undefined,
     );
-  if (best === undefined && failed !== undefined) {
-    throw failed;
-  }
   if (best === undefined) {
     throw new NoRouteError(
       `${deployment.venue} has no pool with liquidity for this pair on this network. Try another token or network.`,

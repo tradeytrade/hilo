@@ -37,8 +37,8 @@ export const DEVNET_GENESIS_HASH = "EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG
 export const MAINNET_GENESIS_HASH = "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d";
 
 /**
- * Networks the runner may talk to: the local Surfpool, devnet and, only with
- * HILO_ENABLE_MAINNET=true (see `SolanaClients.config`), mainnet.
+ * Networks the runner may talk to: the local Surfpool, devnet and, only while
+ * mainnet is on (see `SolanaClients.config`), mainnet.
  */
 const RPC: Partial<Record<SolanaChainKey, Omit<SolanaRpcConfig, "key" | "name" | "network">>> = {
   "solana-fork": {

@@ -4,7 +4,7 @@ import { nodeRegistry } from "@hilo/nodes";
 import { useDocStore } from "../document/doc-store";
 import { issuesOf } from "../document/issues";
 import { scriptNetwork } from "../networks/script-network";
-import { MAINNET_LOCKED_HINT, networkProblem, placeName } from "../shell/modes";
+import { MAINNET_OFF_HINT, networkProblem, placeName } from "../shell/modes";
 import { runnerFetch } from "../runner/client";
 import { walletRefOf } from "../runner/use-wallets";
 import { useUi } from "../ui-store";
@@ -40,7 +40,7 @@ export async function startRun(preferredTrigger?: string): Promise<string | unde
   }
   const { chains, connection } = useRunner.getState();
   if (mode === "mainnet" && (connection.state !== "connected" || !connection.mainnetEnabled)) {
-    return MAINNET_LOCKED_HINT;
+    return MAINNET_OFF_HINT;
   }
   const prepared = prepareRun(preferredTrigger);
   if (typeof prepared === "string") {

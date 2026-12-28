@@ -1,7 +1,7 @@
 /**
  * Execution modes, ordered from safest to riskiest. The order is meaningful: a run may only be
- * started in a mode the user has explicitly selected, and mainnet is additionally gated by
- * `HILO_ENABLE_MAINNET` (see docs/ARCHITECTURE.md §4.3).
+ * started in a mode the user has explicitly selected, and mainnet has to be turned on in Settings
+ * first (see docs/ARCHITECTURE.md §4.3).
  */
 export const EXECUTION_MODES = ["simulation", "fork", "testnet", "mainnet"] as const;
 

@@ -5,14 +5,11 @@ import { clsx } from "clsx";
 import { Dialog } from "radix-ui";
 import { useState, type ReactElement } from "react";
 import { answerConfirmation, useConfirmations } from "../runner/confirm-store";
-import { useRunner } from "../runner/runner-store";
 import type { ConfirmationView } from "../runner/types";
 import { passwordOf } from "../runner/vault-names";
 import { mainnetTag } from "../run/run-place";
 
 const FIELD = "h-8 w-full rounded-md border border-line bg-field px-2";
-/** What a high slippage needs typed; the runner checks the same word. */
-const ALLOW_WORD = "allow";
 
 /** What a transaction on a mainnet is on, or undefined for everything else. */
 function mainnetOf(request: ConfirmationView): string | undefined {
@@ -21,15 +18,11 @@ function mainnetOf(request: ConfirmationView): string | undefined {
   return network === undefined ? undefined : mainnetTag(network.key);
 }
 
-function same(text: string, word: string): boolean {
-  return text.trim().toLowerCase() === word;
-}
-
 /**
  * The runner's questions before it signs (ADR-0019). It cannot be dismissed by a stray click or
  * Escape: only Approve or Decline answer it. Above-limit and other step-up approvals need the vault
  * password, which the runner checks; a session alone cannot approve them. A mainnet transaction
- * says so in red, and the first one of a tab needs the network's name typed (ADR-0028).
+ * asks the same way, and names its network in red (ADR-0028).
  */
 export function ConfirmDialog(): ReactElement | null {
   const pending = useConfirmations((state) => state.pending);
@@ -49,22 +42,13 @@ function Question({
   readonly waiting: number;
 }): ReactElement {
   const [password, setPassword] = useState("");
-  const [network, setNetwork] = useState("");
-  const [allow, setAllow] = useState("");
-  // Another tab, or an earlier question of this one, may have settled it; the runner decides.
-  const confirmed = useRunner((state) => state.mainnetConfirmed);
   const mainnet = mainnetOf(request);
-  const typeNetwork = confirmed ? undefined : request.typeNetwork;
-  const typeAllow = request.typeAllow;
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | undefined>();
   const stepUp = request.stepUp !== undefined;
   const passwordLabel = passwordOf(mainnet === undefined ? "development" : "mainnet");
   const passwordName = passwordLabel.toLowerCase();
-  const ready =
-    (!stepUp || password !== "") &&
-    (typeNetwork === undefined || same(network, typeNetwork)) &&
-    (typeAllow === undefined || same(allow, ALLOW_WORD));
+  const ready = !stepUp || password !== "";
 
   const answer = async (approve: boolean): Promise<void> => {
     setBusy(true);
@@ -72,18 +56,8 @@ function Question({
     try {
       await answerConfirmation(
         request,
-        approve
-          ? {
-              approve,
-              password: stepUp ? password : undefined,
-              network: typeNetwork === undefined ? undefined : network,
-              allow: typeAllow === undefined ? undefined : allow,
-            }
-          : { approve },
+        approve ? { approve, password: stepUp ? password : undefined } : { approve },
       );
-      if (approve && request.typeNetwork !== undefined) {
-        useRunner.setState({ mainnetConfirmed: true });
-      }
     } catch (error) {
       setProblem(error instanceof Error ? error.message : String(error));
       setPassword("");
@@ -114,7 +88,7 @@ function Question({
           {mainnet !== undefined && (
             <p className="flex items-center gap-2 bg-mainnet px-5 py-2 text-on-fill">
               <TriangleAlert aria-hidden className="size-4 shrink-0" />
-              <strong>{mainnet}</strong> Real money
+              <strong>{mainnet}</strong>
             </p>
           )}
           <form
@@ -125,9 +99,7 @@ function Question({
             }}
           >
             <div className="mb-1 flex items-baseline justify-between gap-3">
-              <Dialog.Title className="text-base font-semibold">
-                {mainnet === undefined ? request.title : `Mainnet: ${request.title}`}
-              </Dialog.Title>
+              <Dialog.Title className="text-base font-semibold">{request.title}</Dialog.Title>
               {waiting > 1 ? (
                 <span className="shrink-0 text-xs text-muted">1 of {waiting} waiting</span>
               ) : null}
@@ -147,22 +119,6 @@ function Question({
                 </div>
               ))}
             </dl>
-            {typeAllow !== undefined && (
-              <TypedCheck
-                why={typeAllow}
-                label={`Type “${ALLOW_WORD}” to accept that`}
-                value={allow}
-                onChange={setAllow}
-              />
-            )}
-            {typeNetwork !== undefined && (
-              <TypedCheck
-                why="This is the first mainnet transaction of this tab."
-                label={`Type “${typeNetwork}” to confirm the network`}
-                value={network}
-                onChange={setNetwork}
-              />
-            )}
             {stepUp ? (
               <div className="mb-4 rounded-md border border-warn/60 p-3">
                 <p className="mb-2 flex items-start gap-2 text-warn">
@@ -176,7 +132,7 @@ function Question({
                   <input
                     type="password"
                     autoComplete="current-password"
-                    autoFocus={typeNetwork === undefined && typeAllow === undefined}
+                    autoFocus
                     value={password}
                     onChange={(event) => {
                       setPassword(event.target.value);
@@ -208,40 +164,5 @@ function Question({
         </Dialog.Content>
       </Dialog.Portal>
     </Dialog.Root>
-  );
-}
-
-/** Something to type before approving, with why. */
-function TypedCheck({
-  why,
-  label,
-  value,
-  onChange,
-}: {
-  readonly why: string;
-  readonly label: string;
-  readonly value: string;
-  readonly onChange: (text: string) => void;
-}): ReactElement {
-  return (
-    <div className="mb-4 rounded-md border border-warn/60 p-3">
-      <p className="mb-2 flex items-start gap-2 text-warn">
-        <ShieldAlert aria-hidden className="mt-0.5 size-4 shrink-0" />
-        <span>{why}</span>
-      </p>
-      <label className="block">
-        <span className="mb-1 block text-muted">{label}</span>
-        <input
-          autoComplete="off"
-          autoCapitalize="none"
-          spellCheck={false}
-          value={value}
-          onChange={(event) => {
-            onChange(event.target.value);
-          }}
-          className={FIELD}
-        />
-      </label>
-    </div>
   );
 }

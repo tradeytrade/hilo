@@ -21,12 +21,15 @@ import {
   type SellBatchRequest,
   type Price,
 } from "@hilo/engine";
+import { afterLanding } from "./after-landing";
 import { expiresText } from "./expires-text";
 import { reasonOf } from "./reason";
 import {
+  STABLECOINS,
   findChain,
   formatAmount,
   type Amount,
+  type ChainKey,
   type EvmTokenRef,
   type TokenRef,
   type TxHash,
@@ -56,6 +59,12 @@ function walletLine(wallet: WalletOfIntent): string {
 
 function tokenName(token: TokenRef): string {
   return token.address === "native" ? "the native coin" : token.address;
+}
+
+/** Hilo knows that the coin and the network's stablecoin arrive whole. Other tokens may not. */
+function mayTakeFee(chainKey: string, { address }: EvmTokenRef): boolean {
+  const stable = STABLECOINS[chainKey as ChainKey];
+  return address !== "native" && address.toLowerCase() !== stable?.address.toLowerCase();
 }
 
 /** The symbol and, for an ERC-20, the contract it really is. */
@@ -378,7 +387,6 @@ export class OnchainActions {
         to: call.to,
         data: call.data,
         value: call.value,
-        slippagePct: request.slippagePct,
         spends: [{ token: tokenIn, amount: amountIn }],
         title: `Swap ${formatAmount(spend)} for ${receiveToken.symbol}`,
         lines: [
@@ -386,7 +394,10 @@ export class OnchainActions {
           ["You pay", formatAmount(spend)],
           ["Token paid", tokenLine(spendToken)],
           ["You get (quoted)", receive(quote.amountOut)],
-          ["You get at least", `${receive(minOut)} (${String(request.slippagePct)} % slippage)`],
+          [
+            "You get at least",
+            `${receive(minOut)} (${String(request.slippagePct)} % slippage${mayTakeFee(chainKey, receiveToken) ? "; less if the token takes a fee on transfers" : ""})`,
+          ],
           ["Token received", tokenLine(receiveToken)],
           ["Route", `${deployment.venue}, ${String(quote.fee / 10_000)} % pool`],
           ["Router", deployment.router],
@@ -404,7 +415,11 @@ export class OnchainActions {
       originOf(step, first + SEQ.swap, request.confirmations),
     );
     const meta = tx.summary.meta ?? {};
-    const after = await this.#balance(chainKey, owner.address, receiveToken, receipt.blockNumber);
+    const after = await afterLanding(
+      () => this.#balance(chainKey, owner.address, receiveToken, receipt.blockNumber),
+      receiveToken.symbol,
+      step.signal,
+    );
     // For the native coin, the wallet also paid the network fee out of the same balance.
     const raw = after - BigInt(meta.before ?? "0") + (tokenOut === "native" ? receipt.fee : 0n);
     const quoted = BigInt(meta.quoted ?? "0");

@@ -32,4 +32,4 @@ Short records of decisions that are hard to reverse or easy to forget. Format: M
 | [0025](0025-removing-wallets.md)                | Removing empty wallets (archive, restore, read-only mainnet) | Accepted           |
 | [0026](0026-solana-speed-and-prices.md)         | Solana request queue, batched reads and on-chain prices      | Accepted           |
 | [0027](0027-bundled-runner.md)                  | Run the bundled runner (startup in under a second)           | Accepted           |
-| [0028](0028-mainnet-and-auto-signing.md)        | Mainnet, a separate mainnet vault, auto-signing policies     | Accepted           |
+| [0028](0028-mainnet-and-auto-signing.md)        | Mainnet, a separate mainnet vault, auto-signing policies     | Accepted, amended  |

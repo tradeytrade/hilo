@@ -3,19 +3,24 @@ import { VAULT_KINDS, vaultOfChain, type VaultKind } from "@hilo/graph";
 import { KeystoreError, type Keystore } from "./keystore";
 
 /**
- * The vaults of this runner (ADR-0028): the development one, always, and the mainnet one only when
- * the owner turned mainnet on. Each is a `Keystore` with its own file, words and password. Code that
+ * The vaults of this runner (ADR-0028): the development one, always, and the mainnet one only while
+ * mainnet is on. Each is a `Keystore` with its own file, words and password. Code that
  * signs asks for the vault of a network, never for "the" vault.
  */
 export class Vaults {
   constructor(
     readonly development: Keystore,
-    /** Undefined while mainnet is off: its file is not even read. */
-    readonly mainnet?: Keystore,
+    private readonly real: Keystore,
+    private readonly mainnetIsOn: () => boolean,
   ) {
-    if (development.kind !== "development" || (mainnet?.kind ?? "mainnet") !== "mainnet") {
+    if (development.kind !== "development" || real.kind !== "mainnet") {
       throw new Error("Each vault needs a keystore of its own kind.");
     }
+  }
+
+  /** Undefined while mainnet is off: its file is not even read then. */
+  get mainnet(): Keystore | undefined {
+    return this.mainnetIsOn() ? this.real : undefined;
   }
 
   find(kind: VaultKind): Keystore | undefined {

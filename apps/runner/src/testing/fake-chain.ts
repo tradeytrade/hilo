@@ -20,6 +20,8 @@ export class FakeChain implements TxChain {
   readonly failBroadcasts: Error[] = [];
   /** Receipt lookups that answer "none yet" although mined: an RPC node that lags behind. */
   hideReceiptLookups = 0;
+  /** Thrown by receipt lookups, in order: an RPC that is down for a moment. */
+  readonly failReceipts: Error[] = [];
   #block = 1n;
   /** What the node holds: sent and not forgotten. */
   readonly #pool = new Set<Hex>();
@@ -91,6 +93,10 @@ export class FakeChain implements TxChain {
   }
 
   receipt(_chainKey: string, hash: Hex): Promise<Receipt | undefined> {
+    const failure = this.failReceipts.shift();
+    if (failure !== undefined) {
+      return Promise.reject(failure);
+    }
     if (this.hideReceiptLookups > 0) {
       this.hideReceiptLookups -= 1;
       return Promise.resolve(undefined);

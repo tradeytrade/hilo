@@ -20,6 +20,7 @@ interface UiState {
   readonly consoleHeight: number;
   readonly quickAdd: QuickAddRequest | undefined;
   readonly cheatsheet: boolean;
+  readonly settings: boolean;
   /** Short message over the canvas, e.g. why a wire was refused. */
   readonly notice: string | undefined;
 }
@@ -30,6 +31,7 @@ export const useUi = create<UiState>(() => ({
   consoleHeight: 150,
   quickAdd: undefined,
   cheatsheet: false,
+  settings: false,
   notice: undefined,
 }));
 

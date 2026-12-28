@@ -24,8 +24,9 @@ import { ConfirmDialog } from "./shell/confirm-dialog";
 import { ConsolePanel } from "./shell/console-panel";
 import { Inspector } from "./shell/inspector";
 import { MainnetBand } from "./shell/mainnet-band";
-import { MAINNET_LOCKED_HINT, MODE_INFO } from "./shell/modes";
+import { MAINNET_OFF_HINT, MODE_INFO } from "./shell/modes";
 import { Palette } from "./shell/palette";
+import { SettingsDialog } from "./shell/settings/settings-dialog";
 import { TopBar } from "./shell/top-bar";
 import { showNotice, useUi } from "./ui-store";
 import { watchRunnerHistory } from "./run/runner-history";
@@ -40,7 +41,7 @@ function describeConnection(connection: Connection): void {
   if (connection.state === "connected") {
     log({
       tone: "ok",
-      text: `Runner online (v${connection.version}, mainnet ${connection.mainnetEnabled ? "unlocked" : "locked"}).`,
+      text: `Runner online (v${connection.version}, mainnet ${connection.mainnetEnabled ? "on" : "off"}).`,
     });
   } else if (connection.state === "offline") {
     log({ tone: "warn", text: connection.reason });
@@ -115,7 +116,7 @@ function run(): void {
   });
 }
 
-/** A runner without mainnet (restarted, say) takes the editor out of Mainnet mode. */
+/** Turning mainnet off, in any tab, takes the editor out of Mainnet mode. */
 function useMainnetAllowed(): void {
   useEffect(
     () =>
@@ -126,7 +127,7 @@ function useMainnetAllowed(): void {
           useUi.getState().mode === "mainnet"
         ) {
           useUi.setState({ mode: "simulation" });
-          log({ tone: "warn", text: MAINNET_LOCKED_HINT });
+          log({ tone: "warn", text: MAINNET_OFF_HINT });
         }
       }),
     [],
@@ -164,6 +165,7 @@ function Editor({ connect }: Required<AppProps>): ReactElement {
       <ConsolePanel />
       <QuickAdd />
       <Cheatsheet />
+      <SettingsDialog />
       <ConfirmDialog />
     </div>
   );

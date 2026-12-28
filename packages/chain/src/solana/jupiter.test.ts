@@ -117,6 +117,15 @@ describe("JupiterClient", () => {
     }
   });
 
+  it("refuses a swap whose own minimum is below what Hilo asked for", async () => {
+    const answer = { ...ANSWER, outAmount: "10000" };
+    const { jupiter } = client({ ...answer, otherAmountThreshold: "9900" });
+    expect((await jupiter.build(request)).quoted).toBe(10_000n);
+    await expect(
+      client({ ...answer, otherAmountThreshold: "9899" }).jupiter.build(request),
+    ).rejects.toThrow(/more slippage than Hilo asked for/);
+  });
+
   it("refuses an answer for another swap", async () => {
     for (const change of [{ inAmount: "1001" }, { outputMint: TOKEN }, { outAmount: "-1" }]) {
       const { jupiter } = client({ ...ANSWER, ...change });

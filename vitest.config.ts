@@ -39,6 +39,8 @@ export default defineConfig({
           environment: "node",
           include: ["**/src/**/*.int.test.ts"],
           exclude: ["**/node_modules/**"],
+          // Stops the run when an RPC setting serves another network than its name says.
+          globalSetup: ["./vitest.integration-global-setup.ts"],
           // Takes SOLANA_MAINNET_RPC_URL from .env, so the mainnet-fork tests run locally too.
           setupFiles: ["./vitest.integration-setup.ts"],
           testTimeout: 60_000,

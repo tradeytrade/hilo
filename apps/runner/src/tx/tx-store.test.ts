@@ -140,6 +140,37 @@ describe("the transaction journal and the spending limits", () => {
     expect(check("solana", 250_000_001n)).toMatch(/limit per transaction/);
   });
 
+  it("Normal takes a click up to ten times Careful's limits", () => {
+    const check = (amount: bigint) =>
+      limits.check(WALLET, 8453, [{ token: "native", amount }], describeEth).stepUp;
+    limits.choose("normal");
+    expect(check(parseEther("0.1"))).toBeUndefined();
+    expect(check(parseEther("0.11"))).toMatch(/limit per transaction/);
+    expect(limits.limitFor("solana", "native")).toEqual({
+      passwordAbove: 2_500_000_000n,
+      perTx: 2_500_000_000n,
+      perDay: 12_500_000_000n,
+    });
+  });
+
+  it("No limits never asks for the password on mainnet, and changes nothing elsewhere", () => {
+    const check = (network: number | "solana", amount: bigint, token = "native") =>
+      limits.check(WALLET, network, [{ token, amount }], describeEth, {
+        fee: { amount: parseEther("9"), text: "9 ETH" },
+      }).stepUp;
+    limits.set(8453, "native", { perTx: 1n, perDay: 1n });
+    limits.set(31337, TOKEN, { perTx: 10n, perDay: 15n });
+    limits.choose("none");
+    expect(check(8453, parseEther("1000"))).toBeUndefined();
+    expect(check(1, 5n, TOKEN)).toBeUndefined();
+    expect(check("solana", 10n ** 15n)).toBeUndefined();
+    expect(check(31337, 11n, TOKEN)).toMatch(/per transaction/);
+    expect(check(84532, 5n, TOKEN)).toMatch(/no spending limit set/);
+    // A limit set afterwards still counts.
+    limits.set(8453, TOKEN, { perTx: 10n, perDay: 15n });
+    expect(check(8453, 11n, TOKEN)).toMatch(/per transaction/);
+  });
+
   it("gives a mainnet limit a password threshold of a fifth, unless it names one", () => {
     limits.set(8453, TOKEN, { perTx: 100n, perDay: 500n });
     expect(limits.limitFor(8453, TOKEN)?.passwordAbove).toBe(20n);

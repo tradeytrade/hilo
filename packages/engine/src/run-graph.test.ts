@@ -348,7 +348,7 @@ describe("refusing to start", () => {
 
   it("keeps mainnet locked", async () => {
     expect(await start(makeGraph([["s", "start"]], []), { mode: "mainnet" }).result).toMatchObject({
-      error: { message: /Mainnet is locked/ },
+      error: { message: /Mainnet is off/ },
     });
   });
 
