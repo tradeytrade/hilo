@@ -262,6 +262,9 @@ A scheduled run has no one to confirm it, so it signs only within a **grant** ap
   whose value is unknown is not signed. Turning it off and on, renewing it or a restart do not reset
   what it counted.
 - Keys are held like a grant's: in memory, only while the rule is active, wiped by the same events.
+- While a rule is active, whoever holds a session of the editor can run a script it covers, without the
+  password. Naming a script does not change that unless the rule is **pinned** to its current version:
+  the runner knows an unpinned script by its ID only. The rule's amounts are the most it can cost.
 
 ### 3.7 Kill switch
 
