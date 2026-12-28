@@ -567,6 +567,57 @@ describe("auto-signing rules (ADR-0028 §C)", () => {
       await refuses({ hours: 24 * 8, wallets: "any" }, /at most 7 days. For up to 30, .*wallet/);
     });
 
+    it("keeps a token that is only bought without amounts, and never the coin of the fees", async () => {
+      vi.spyOn(runner.ctx.chains, "tokenInfo").mockResolvedValue({
+        symbol: "USDC",
+        decimals: 6,
+      } as never);
+      const native = { chain: BASE, token: "native", perTx: "0.1" } as const;
+      const rule = await save({
+        caps: [native, { chain: BASE, token: TOKEN, perTx: "5", buyOnly: true }],
+      });
+      expect(rule.caps[1]).toMatchObject({ symbol: "USDC", buyOnly: true });
+      expect(rule.caps[1]?.perTx).toBeUndefined();
+      const answer = await runner.call("POST", RULES, {
+        rule: input({ caps: [{ ...native, buyOnly: true }] }),
+        password: TEST_PASSWORD,
+      });
+      expect(answer.statusCode).toBe(400);
+      expect(answer.body).toMatch(/pays the network fees, so it cannot be only bought/);
+    });
+
+    it("does not sign the approval of a swap that buys something else", async () => {
+      vi.spyOn(runner.ctx.chains, "tokenInfo").mockResolvedValue({
+        symbol: "USDC",
+        decimals: 6,
+      } as never);
+      const native = { chain: BASE, token: "native" } as const;
+      // TOKEN has no spending limit, which alone would ask: here only what is bought may decide.
+      await save({
+        actions: ["swap"],
+        caps: [native, { chain: BASE, token: TOKEN }],
+        overrideLimits: true,
+      });
+      vi.spyOn(runner.ctx.chains, "dex").mockResolvedValue({ router: STRANGER } as never);
+      const approve = (approvalBuys: string): WriteIntent =>
+        pay("0", {
+          purpose: "approve",
+          to: TOKEN,
+          data: encodeFunctionData({
+            abi: erc20Abi,
+            functionName: "approve",
+            args: [STRANGER, 5n],
+          }),
+          spends: [],
+          approval: { token: TOKEN, amount: 5n },
+          approvalSpentByNextTx: true,
+          approvalBuys,
+        });
+      await asks(approve(FRIEND));
+      await send(approve("native"));
+      expect(asked).toHaveLength(1);
+    });
+
     it("needs the vault's password", async () => {
       const wrong = await runner.call("POST", RULES, { rule: input(), password: "nope" });
       expect(wrong.statusCode).toBe(401);

@@ -23,6 +23,8 @@ export interface CapView {
   readonly perTx?: string;
   readonly perDay?: string;
   readonly total?: string;
+  /** It may be bought, but never leaves the wallet. */
+  readonly buyOnly?: true;
   readonly spentToday: string;
   readonly spentTotal: string;
 }
@@ -76,6 +78,7 @@ export interface RuleInput {
     readonly perTx: string;
     readonly perDay: string;
     readonly total: string;
+    readonly buyOnly?: boolean;
   }[];
   readonly recipients: Recipients;
   readonly scripts: "any" | readonly { readonly id: string; readonly pinned: boolean }[];

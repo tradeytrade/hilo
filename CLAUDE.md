@@ -156,8 +156,8 @@ shell/        top bar, palette, inspector, console, cheatsheet
 - Name a mainnet with `mainnetTag` ("Base · MAINNET") and the `mainnet` color, which nothing else uses.
 - Capabilities describe tokens from the chain (`tokenInfo`), never from the script (M5 review R1).
 - Signing without a dialog only through a policy (`apps/runner/src/policies/`, ADR-0028 §C): a schedule's
-  grant or a rule. A rule matches what the bytes do (`facts.ts`), so a new write needs its facts there. A
-  scheduled run never steps up; what neither covers is refused.
+  grant or a rule. A rule matches what the bytes do (`facts.ts`), so a new write needs its facts there, with
+  the token it buys if it buys one (`buys`). A scheduled run never steps up; what neither covers is refused.
 - Templates live in `packages/nodes/src/templates/`; each must validate with no warnings and
   simulate as described (`templates.test.ts`). The one exception is what a template leaves for
   you on purpose (Safe Buy's token address, reported by the Token block until it is pasted).

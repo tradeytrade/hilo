@@ -26,6 +26,16 @@ const NARROW: RuleInput = {
 };
 
 describe("a rule in words", () => {
+  it("a token that is only bought has no amounts, and does not shorten the rule", () => {
+    expect(capText({ ...ETH, token: "0x1", symbol: "USDC", buyOnly: true })).toBe(
+      "USDC: only bought",
+    );
+    const bought = { chain: "base", token: "0x1", perTx: "", perDay: "", total: "" };
+    const caps = [...NARROW.caps, { ...bought, buyOnly: true }];
+    expect(neededFor30Days({ ...NARROW, caps })).toBeUndefined();
+    expect(neededFor30Days({ ...NARROW, caps: [...NARROW.caps, bought] })).toBeDefined();
+  });
+
   it("says everything a rule allows in one sentence", () => {
     const named = { ...NARROW, scripts: [{ name: "Weekly DCA" }] };
     expect(sentence(named, () => "Main")).toBe(

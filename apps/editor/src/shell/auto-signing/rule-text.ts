@@ -49,6 +49,9 @@ export function amount(raw: string, { symbol, decimals }: CapView): string {
 
 /** "0.01 of 0.05 ETH in 24 h · at most 0.01 ETH each": what a rule used of one token. */
 export function capText(cap: CapView): string {
+  if (cap.buyOnly === true) {
+    return `${cap.symbol}: only bought`;
+  }
   const used = (spent: string, most: string, when: string): string =>
     `${shortAmount(formatUnits(BigInt(spent), cap.decimals))} of ${amount(most, cap)} ${when}`;
   const parts = [
@@ -121,7 +124,10 @@ export function neededFor30Days(rule: RuleInput): string | undefined {
   if (rule.anyToken) {
     return "its tokens";
   }
-  return rule.caps.every((cap) => [cap.perTx, cap.perDay, cap.total].every((text) => text !== ""))
+  return rule.caps.every(
+    (cap) =>
+      cap.buyOnly === true || [cap.perTx, cap.perDay, cap.total].every((text) => text !== ""),
+  )
     ? undefined
     : "every amount of each token";
 }

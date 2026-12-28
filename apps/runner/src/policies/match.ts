@@ -76,9 +76,13 @@ export function mismatch(rule: Rule, tx: TxFacts, ledger: RuleLedger): Mismatch 
   }
   const amounts = [...tx.spends, ...(tx.forSwap === undefined ? [] : [tx.forSwap])];
   for (const { token } of amounts) {
-    if (!rule.anyToken && capOf(rule, chain, token) === undefined) {
+    const cap = capOf(rule, chain, token);
+    if (cap === undefined ? !rule.anyToken : cap.buyOnly === true) {
       return other("It does not allow this token.");
     }
+  }
+  if (tx.buys !== undefined && !rule.anyToken && capOf(rule, chain, tx.buys) === undefined) {
+    return other("It does not allow buying this token.");
   }
   if (!rule.anyToken && capOf(rule, chain, "native") === undefined) {
     return other(`It does not include ${nativeToken(chain).symbol}, which pays the network fee.`);

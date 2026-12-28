@@ -629,6 +629,27 @@ test("auto-signing: a rule signs what it covers without asking, and asks above i
     await page.getByRole("button", { name: "Run on Base fork", exact: true }).click();
   };
 
+  const buying = await page.request.put("/api/v1/scripts/scr_buys", {
+    headers: { authorization: `Bearer ${token}` },
+    data: {
+      schemaVersion: 1,
+      id: "scr_buys",
+      name: "Buys USDC",
+      settings: { chainDefault: "anvil-base-fork" },
+      nodes: [
+        {
+          id: "t",
+          type: "data.token",
+          position: { x: 0, y: 0 },
+          config: { address: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913" },
+        },
+        { id: "b", type: "action.buyToken", position: { x: 300, y: 0 } },
+      ],
+      edges: [{ id: "e1", from: { node: "t", pin: "token" }, to: { node: "b", pin: "token" } }],
+    },
+  });
+  expect(buying.ok()).toBe(true);
+
   const badge = page.getByRole("button", { name: /^(Auto-signing|Paused): / });
   await expect(badge).toHaveCount(0);
   await page.getByRole("button", { name: "Settings" }).click();
@@ -638,6 +659,16 @@ test("auto-signing: a rule signs what it covers without asking, and asks above i
   const form = settings.getByRole("region", { name: "New rule" });
   await form.getByLabel("Name").fill("Small sends");
   await editor.shot("../track2/auto-01-form");
+  // A script that buys a token brings it into the list.
+  const scripts = form.getByRole("group", { name: "Scripts" });
+  await scripts.getByRole("checkbox", { name: "Any script" }).uncheck();
+  await scripts.getByRole("checkbox", { name: "Buys USDC" }).check();
+  const bought = form.getByRole("listitem", { name: "USDC on Base fork" });
+  await expect(bought.getByRole("checkbox", { name: /^Only bought/ })).toBeChecked();
+  await bought.scrollIntoViewIfNeeded();
+  await editor.shot("../track2/auto-05-bought");
+  await scripts.getByRole("checkbox", { name: "Any script" }).check();
+  await expect(bought).toHaveCount(0);
   await form.getByLabel("Password").fill(PASSWORD);
   await form.getByRole("button", { name: "Turn it on" }).click();
   const card = settings.getByRole("listitem", { name: "Small sends" });

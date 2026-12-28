@@ -1,12 +1,16 @@
 import {
+  STABLECOINS,
   findChain,
   formatUnits,
   nativeToken,
   networkOfChain,
   requireNetwork,
   scaledCoins,
+  type ChainKey,
+  type Graph,
   type VaultKind,
 } from "@hilo/graph";
+import { tokensBought } from "@hilo/nodes";
 import { Button } from "@hilo/ui";
 import { Plus, X } from "lucide-react";
 import { useEffect, useState, type ReactElement } from "react";
@@ -25,6 +29,28 @@ import { AnyOf, Check, FIELD, HoursSelect, LABEL } from "./choices";
 import { ACTION_TEXT, chainsOf, neededFor30Days, sentence } from "./rule-text";
 
 type Cap = RuleInput["caps"][number];
+
+const NO_AMOUNTS = { perTx: "", perDay: "", total: "" };
+
+/** What these scripts buy on these networks, each listed as only bought. */
+function boughtBy(scripts: readonly Graph[], chains: readonly string[]): Cap[] {
+  return scripts.flatMap((script) => {
+    const network = networkOfChain(script.settings.chainDefault);
+    return chains
+      .filter((chain) => networkOfChain(chain)?.key === network?.key)
+      .flatMap((chain) =>
+        tokensBought(script, chain as ChainKey).map((token) => ({
+          chain,
+          token,
+          ...NO_AMOUNTS,
+          buyOnly: true,
+        })),
+      );
+  });
+}
+
+const sameToken = (a: Cap, b: Cap): boolean =>
+  a.chain === b.chain && a.token.toLowerCase() === b.token.toLowerCase();
 
 /** Amounts to start from, in a network's coin. Each can be changed or emptied. */
 function suggestedCap(chain: string): Cap {
@@ -77,6 +103,7 @@ function inputOf(rule: RuleView): RuleInput {
         perTx: text(cap.perTx),
         perDay: text(cap.perDay),
         total: text(cap.total),
+        ...(cap.buyOnly === true ? { buyOnly: true } : {}),
       };
     }),
     scripts:
@@ -106,7 +133,10 @@ function CapRow({
 }): ReactElement {
   const coin = nativeToken(cap.chain).symbol;
   const name = findChain(cap.chain)?.name ?? cap.chain;
-  const label = cap.token === "native" ? `${coin} on ${name}` : `Token on ${name}`;
+  const stable = STABLECOINS[cap.chain as ChainKey];
+  const known = stable?.address.toLowerCase() === cap.token.toLowerCase() ? stable : undefined;
+  const native = cap.token === "native";
+  const label = `${native ? coin : (known?.symbol ?? "Token")} on ${name}`;
   return (
     <li aria-label={label} className="space-y-1.5 rounded-md bg-panel-2 p-2">
       <div className="flex items-end gap-2">
@@ -129,14 +159,18 @@ function CapRow({
           </label>
         )}
         <label className="min-w-0 flex-1">
-          <span className={LABEL}>Token address (empty: {coin})</span>
+          <span className={LABEL}>
+            Token address (empty: {coin}){known === undefined ? "" : ` · ${known.symbol}`}
+          </span>
           <input
             className={`${FIELD} font-mono text-xs`}
             placeholder={coin}
             value={cap.token === "native" ? "" : cap.token}
             onChange={(event) => {
               const token = event.target.value.trim();
-              onChange({ ...cap, token: token === "" ? "native" : token });
+              onChange(
+                token === "" ? { ...cap, token: "native", buyOnly: false } : { ...cap, token },
+              );
             }}
           />
         </label>
@@ -144,22 +178,34 @@ function CapRow({
           <X className="size-3.5" aria-hidden="true" />
         </Button>
       </div>
-      <div className="grid grid-cols-3 gap-2">
-        {AMOUNTS.map(([key, text]) => (
-          <label key={key}>
-            <span className={LABEL}>{text}</span>
-            <input
-              inputMode="decimal"
-              placeholder="No limit"
-              className={FIELD}
-              value={cap[key]}
-              onChange={(event) => {
-                onChange({ ...cap, [key]: event.target.value.trim() });
-              }}
-            />
-          </label>
-        ))}
-      </div>
+      {!native && (
+        <Check
+          checked={cap.buyOnly === true}
+          onChange={(buyOnly) => {
+            onChange({ ...cap, ...NO_AMOUNTS, buyOnly });
+          }}
+        >
+          Only bought, never sent or sold
+        </Check>
+      )}
+      {cap.buyOnly !== true && (
+        <div className="grid grid-cols-3 gap-2">
+          {AMOUNTS.map(([key, text]) => (
+            <label key={key}>
+              <span className={LABEL}>{text}</span>
+              <input
+                inputMode="decimal"
+                placeholder="No limit"
+                className={FIELD}
+                value={cap[key]}
+                onChange={(event) => {
+                  onChange({ ...cap, [key]: event.target.value.trim() });
+                }}
+              />
+            </label>
+          ))}
+        </div>
+      )}
     </li>
   );
 }
@@ -202,9 +248,54 @@ export function RuleForm({
     setRule((before) => ({ ...before, ...part }));
   };
   const all = chainsOf(vault);
+  const chosenScripts = rule.scripts === "any" ? [] : rule.scripts;
   const chains =
     rule.networks === "all" ? all : all.filter(({ key }) => rule.networks.includes(key));
+  /**
+   * Lists what the scripts among these that are chosen buy, and takes out what only the others
+   * brought. Networks in `already` were listed before, so what you removed there stays out.
+   */
+  const updateBought = async (
+    touched: readonly string[],
+    already: readonly string[] = [],
+  ): Promise<void> => {
+    const ids = [...new Set([...chosenScripts.map(({ id }) => id), ...touched])];
+    const repository = createRunnerRepository();
+    const loaded = await Promise.all(ids.map((id) => repository.load(id)));
+    const graphs = loaded.filter((graph) => graph !== undefined);
+    setRule((now) => {
+      const { scripts } = now;
+      const isChosen = ({ id }: Graph): boolean =>
+        scripts !== "any" && scripts.some((script) => script.id === id);
+      const chosen = graphs.filter(isChosen);
+      const on = all
+        .map(({ key }) => key)
+        .filter((key) => now.networks === "all" || now.networks.includes(key));
+      const wanted = boughtBy(chosen, on);
+      const gone = boughtBy(
+        graphs.filter((graph) => !isChosen(graph)),
+        on,
+      ).filter((cap) => !wanted.some((other) => sameToken(cap, other)));
+      const caps = now.caps.filter(
+        (cap) => cap.buyOnly !== true || !gone.some((other) => sameToken(cap, other)),
+      );
+      const added = boughtBy(
+        chosen.filter(({ id }) => touched.includes(id)),
+        on.filter((key) => !already.includes(key)),
+      );
+      for (const cap of now.anyToken ? [] : added) {
+        if (!caps.some((other) => sameToken(cap, other))) {
+          caps.push(cap);
+        }
+      }
+      return { ...now, caps };
+    });
+  };
   const setNetworks = (networks: RuleInput["networks"]): void => {
+    void updateBought(
+      chosenScripts.map(({ id }) => id),
+      chains.map(({ key }) => key),
+    );
     if (networks === "all") {
       change({ networks });
       return;
@@ -223,7 +314,6 @@ export function RuleForm({
   };
   const missing = neededFor30Days(rule);
   const most = missing === undefined ? 720 : 168;
-  const chosenScripts = rule.scripts === "any" ? [] : rule.scripts;
   // A script is pinned unless the owner turned that off for the ones already chosen.
   const pinned = chosenScripts.every((script) => script.pinned);
   const names = new Map(
@@ -282,6 +372,9 @@ export function RuleForm({
           checked={rule.anyToken}
           onChange={(anyToken) => {
             change({ anyToken });
+            if (!anyToken) {
+              void updateBought(chosenScripts.map(({ id }) => id));
+            }
           }}
         >
           Any token, not only these
@@ -306,7 +399,7 @@ export function RuleForm({
           onClick={() => {
             const chain = chains[0]?.key ?? all[0]?.key ?? "";
             change({
-              caps: [...rule.caps, { chain, token: "native", perTx: "", perDay: "", total: "" }],
+              caps: [...rule.caps, { chain, token: "native", ...NO_AMOUNTS }],
             });
           }}
         >
@@ -361,6 +454,12 @@ export function RuleForm({
         value={rule.scripts === "any" ? "any" : rule.scripts.map(({ id }) => id)}
         options={[...names].map(([id, label]) => ({ id, label }))}
         onChange={(ids) => {
+          const before = chosenScripts.map(({ id }) => id);
+          const after: readonly string[] = ids === "any" ? [] : ids;
+          void updateBought([
+            ...before.filter((id) => !after.includes(id)),
+            ...after.filter((id) => !before.includes(id)),
+          ]);
           change({
             scripts:
               ids === "any"

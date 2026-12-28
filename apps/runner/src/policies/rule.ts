@@ -13,7 +13,7 @@ export const RULE_ACTIONS = [
 ] as const;
 export type RuleAction = (typeof RULE_ACTIONS)[number];
 
-/** The most a rule may move of one token, in its base units. Each cap can be left out. */
+/** A token a rule allows, and the most it may move of it, in base units. Each cap can be left out. */
 export interface TokenCap {
   readonly chain: string;
   /** `native`, or a token address (lowercase on EVM) or mint. */
@@ -25,6 +25,8 @@ export interface TokenCap {
   readonly perDay?: bigint;
   /** Since the rule was made or renewed. */
   readonly total?: bigint;
+  /** It may be bought, and never leaves the wallet under this rule: it needs no amounts. */
+  readonly buyOnly?: true;
 }
 
 export interface RuleScript {
@@ -44,7 +46,7 @@ export interface Rule {
   readonly networks: "all" | readonly string[];
   readonly wallets: "any" | readonly string[];
   readonly actions: "any" | readonly RuleAction[];
-  /** Tokens without a cap of their own match too. */
+  /** Tokens without a cap of their own match too, spent or bought. */
   readonly anyToken: boolean;
   readonly caps: readonly TokenCap[];
   /** Who may receive transfers, and spend approvals besides the network's exchange. */
@@ -85,6 +87,7 @@ export const RuleInput = z.object({
         perTx: Amount,
         perDay: Amount,
         total: Amount,
+        buyOnly: z.boolean().optional(),
       }),
     )
     .max(100),
@@ -123,8 +126,8 @@ export function notNarrow(rule: Rule): string | undefined {
     return "the tokens it may use";
   }
   return rule.caps.some(
-    ({ perTx, perDay, total }) =>
-      perTx === undefined || perDay === undefined || total === undefined,
+    ({ perTx, perDay, total, buyOnly }) =>
+      buyOnly !== true && (perTx === undefined || perDay === undefined || total === undefined),
   )
     ? "a limit per transaction, per 24 hours and in total for each token"
     : undefined;

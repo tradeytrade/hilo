@@ -82,6 +82,20 @@ const schedule = (change: Partial<ScheduleView> = {}): ScheduleView => ({
   ...change,
 });
 
+const USDC = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913";
+/** A saved script that buys USDC with ETH on Base. */
+const buying = (id: string): unknown => ({
+  schemaVersion: 1,
+  id,
+  name: "Weekly DCA",
+  settings: { chainDefault: "anvil-base-fork" },
+  nodes: [
+    { id: "t", type: "data.token", position: { x: 0, y: 0 }, config: { address: USDC } },
+    { id: "b", type: "action.buyToken", position: { x: 9, y: 0 } },
+  ],
+  edges: [{ id: "e", from: { node: "t", pin: "token" }, to: { node: "b", pin: "token" } }],
+});
+
 describe("auto-signing in the editor (ADR-0028 §C6)", () => {
   let sent: { readonly method: string; readonly path: string; readonly body: unknown }[];
 
@@ -97,6 +111,10 @@ describe("auto-signing in the editor (ADR-0028 §C6)", () => {
           path,
           body: typeof body === "string" ? (JSON.parse(body) as unknown) : undefined,
         });
+      }
+      const saved = /scripts\/(\w+)$/.exec(path)?.[1];
+      if (saved !== undefined) {
+        return Promise.resolve(Response.json(buying(saved)));
       }
       const { rules } = useAutoSigning.getState();
       const { schedules } = useSchedules.getState();
@@ -291,6 +309,59 @@ describe("auto-signing in the editor (ADR-0028 §C6)", () => {
         },
       });
     });
+  });
+
+  it("lists the tokens a chosen script buys, as only bought", async () => {
+    render(<AutoSigningPage />);
+    await userEvent.click(screen.getByRole("button", { name: "New rule" }));
+    const form = screen.getByRole("region", { name: "New rule" });
+    const box = (name: string): HTMLElement => within(form).getByRole("checkbox", { name });
+    await userEvent.type(within(form).getByLabelText("Name"), "DCA");
+    await waitFor(async () => {
+      if (within(form).queryByRole("checkbox", { name: "Weekly DCA" }) === null) {
+        await userEvent.click(box("Any script"));
+      }
+      expect(box("Weekly DCA")).toBeInTheDocument();
+    });
+    if (!(box("Weekly DCA") as HTMLInputElement).checked) {
+      await userEvent.click(box("Weekly DCA"));
+    }
+    const row = await within(form).findByRole("listitem", { name: "USDC on Base fork" });
+    expect(within(row).getByRole("checkbox", { name: /^Only bought/ })).toBeChecked();
+    expect(within(row).queryByLabelText("Per transaction")).toBeNull();
+    // Removed while any token is allowed, it comes back with the list.
+    await userEvent.click(box("Any token, not only these"));
+    await userEvent.click(within(row).getByRole("button", { name: /^Remove/ }));
+    await userEvent.click(box("Any token, not only these"));
+    await within(form).findByRole("listitem", { name: "USDC on Base fork" });
+    // A second script that buys the same adds nothing. Without either, it goes.
+    await userEvent.click(box("Sweep"));
+    await userEvent.click(box("Weekly DCA"));
+    await waitFor(() => {
+      expect(within(form).getAllByRole("listitem")).toHaveLength(2);
+    });
+    await userEvent.click(box("Sweep"));
+    await waitFor(() => {
+      expect(within(form).getAllByRole("listitem")).toHaveLength(1);
+    });
+    await userEvent.click(box("Sweep"));
+    await within(form).findByRole("listitem", { name: "USDC on Base fork" });
+    await userEvent.type(within(form).getByLabelText("Vault password"), "the password");
+    await userEvent.click(within(form).getByRole("button", { name: "Turn it on" }));
+    await waitFor(() => {
+      expect(sent).toHaveLength(1);
+    });
+    expect((sent[0]?.body as { rule: { caps: unknown[] } }).rule.caps).toEqual([
+      expect.objectContaining({ token: "native", perTx: "0.01" }),
+      {
+        chain: "anvil-base-fork",
+        token: USDC,
+        perTx: "",
+        perDay: "",
+        total: "",
+        buyOnly: true,
+      },
+    ]);
   });
 
   it("says when a pinned script changed since", () => {
